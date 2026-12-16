@@ -1,0 +1,383 @@
+# Implementation Plan: Number Challenge Difficulty System
+
+## Overview
+
+Implementation order: logic and data scripts first (no UI), then the automated tests, then the puzzle content and review records, then bank validation (gate 2), then the Level Screen and gameplay wiring in `main.gd`, then help text, then verification and regression (gate 3), then steering updates, then the release gates for English hint review, difficulty review, Kiswahili review and release readiness (gates 4 to 6). Each task has its own check. Implementation has not been approved to start. Do not record a task as passing unless the check was actually run, and report anything that could not be run as "not run". Gate tasks and the tests they depend on are not optional.
+
+Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rubric rating, hint lint), `scripts/round_builder.gd` (round selection and logic), `scripts/main.gd` (screens and UI interaction), `tests/` (automated GDScript tests). `scripts/puzzle_validator.gd` is not created. Steering documents are not edited until task 14.
+
+## Tasks
+
+- [x] 1. Create the puzzle bank script (data, rule math, validation, rating, lint)
+  - [x] 1.1 Create `scripts/puzzle_bank.gd` (Part 1: data) with `LEVELS`, `PUZZLES_PER_LEVEL`, `MIN_TERMS`, `MAX_TERMS`, `MAX_ABS_VALUE`, `MAX_PARAM`, `RATING_BANDS`, `RULES`, the `ERR_*` codes, an empty `BANK` entry per level, and `has_level`, `get_puzzles` (deep copy), `count_puzzles` and `get_bank`
+    - Static GDScript constants only. No UI code, node references or `_tr` calls. Four-space indentation. Keep the generated `.uid` file.
+    - Check: `godot --path . --headless --quit` reports no script errors.
+    - _Requirements: 1.2, 4.1, 4.6, 4.7_
+  - [x] 1.2 Implement Part 2: `compute_next_term(terms, rule)` and `check_terms_follow_rule(terms, rule)` for `add`, `sub`, `mul`, `div`, `square`, `cube`, `fibonacci`, `growing_add`, `mul_add` and `alt_add`
+    - Look up the rule id in `RULES` first. Reject unknown ids, missing, extra, non-integer (float, string, bool, null) and out-of-range parameters before any arithmetic. Reject malformed `terms`. Return error dictionaries, never raise.
+    - Both functions use one shared step implementation and read only `terms` and `rule`. They are read-only.
+    - _Requirements: 3.5, 3.8, 3.9, 3.10, 3.11, 3.13, 3.15_
+  - [x] 1.3 Implement Part 3: `format_question(terms)`, `validate_puzzle(puzzle, level)` and `validate_bank(bank, min_per_level)`
+    - Return arrays of Validation_Error dictionaries (`code`, `level`, `index`, `field`, `message`). Collect all errors. Check keys and types, math (`ANSWER_MISMATCH`), options, rating band, hint strings, `Q_MISMATCH` against the exact output of `format_question(terms)`, minimum puzzles per level, bank keys and `DUPLICATE_TERMS`.
+    - Read-only: never modify, coerce, sort or repair an argument. Never return `HINT_` codes.
+    - _Requirements: 2.1, 3.1, 3.2, 3.3, 3.6, 3.10, 3.11, 3.12, 3.13, 3.15, 3.16, 4.5_
+  - [x] 1.4 Implement `lint_hints(puzzle)` returning `HINT_CONTAINS_ANSWER` and `HINT_MISSING_PARAM` warnings
+    - Warnings use the same dictionary shape, are never validation errors, and are not proof of accuracy. Read-only.
+    - _Requirements: 3.4, 3.14, 3.15, 3.16, 13.1_
+  - [x] 1.5 Implement `rubric_rating(terms, rule)` using the rubric in `design.md`
+    - Returns the rating, or -1 for malformed terms or an unknown rule id. Read-only.
+    - _Requirements: 2.8, 3.15_
+
+- [x] 2. Create the round builder script
+  - [x] 2.1 Create `scripts/round_builder.gd` with `build_round(level, count, rng)`
+    - Shuffle a copy of the pool from `PuzzleBank.get_puzzles(level)` with `rng`, take `count`, sort by `[d, shuffled_index]`. Return `[]` when the pool is too small. No UI code.
+    - _Requirements: 2.2, 2.3, 2.4, 2.6, 4.3, 4.4, 5.6_
+  - [x] 2.2 Add `is_correct`, `score_after`, `hint_for`, `result_message_key` and `new_round_state`
+    - Keep the thresholds 8 and 5 from the current `_show_results` for every level.
+    - _Requirements: 4.4, 5.1, 5.7, 6.6, 6.7_
+
+- [x] 3. Investigate the instruction-label lookup in `_update_language_text`
+  - [x] 3.1 Verify the suspected node-path fault by observation, with no change to `main.gd`
+    - Requires a Godot executable. Run a temporary script outside the project, or an uncommitted temporary file, that loads `res://main.tscn`, adds it to the tree, prints the child names under the root, and prints whether `get_node_or_null("MarginContainer/VBoxContainer/PanelContainer/CardVBox/InstructionLabel")` returns a node. Also run the game and look at whether the instruction line shows on the puzzle screen in English and Kiswahili.
+    - Record the observed result in the Notes. If no Godot executable is available, record "not run" and do not change anything. Delete the temporary script afterwards.
+    - _Requirements: 12.3, 12.4_
+  - [x] 3.2 Record the decision: fix in task 11 if confirmed, or no change if not confirmed
+    - _Requirements: 12.3, 12.4_
+
+- [x] 4. Validation gate 1: logic scripts load
+  - Run `godot --path . --headless --quit` and confirm no parse or runtime errors. Report the output as observed.
+
+- [ ] 5. Create the test runner and automated tests
+  - [~] 5.1 Create `tests/run_tests.gd` (extends `SceneTree`) with a seeded `RandomNumberGenerator`, PASS/FAIL printing, error printing as `<level>[<index>] <field> <code>: <message>`, a non-zero exit code on failure, and a `-- --release` mode for the review-record checks (skipped in a normal run)
+    - Run with `godot --path . --headless --script res://tests/run_tests.gd`. No third-party addon.
+    - _Requirements: 4.5_
+  - [~] 5.2 Write property test for round composition
+    - **Property 1: Round composition**
+    - **Validates: Requirements 2.2, 2.4, 2.6, 5.6**
+  - [~] 5.3 Write property test for round ordering
+    - **Property 2: Round ordering**
+    - **Validates: Requirements 2.3**
+  - [~] 5.4 Write property test for the puzzle validator
+    - **Property 3: Validator accepts exactly the valid puzzles**
+    - **Validates: Requirements 3.1, 3.2, 3.3, 3.11, 3.12, 3.13**
+  - [~] 5.5 Write property test for duplicate terms
+    - **Property 4: Duplicate questions are rejected** (by equal `terms`)
+    - **Validates: Requirements 3.6**
+  - [~] 5.6 Write property test for scoring
+    - **Property 5: Scoring**
+    - **Validates: Requirements 5.1**
+  - [~] 5.7 Write property test for hint language
+    - **Property 6: Hint follows language**
+    - **Validates: Requirements 5.7**
+  - [~] 5.8 Write property test for round state reset
+    - **Property 7: Round start resets state**
+    - **Validates: Requirements 6.6**
+  - [~] 5.9 Write property test for result message
+    - **Property 8: Result message depends only on score**
+    - **Validates: Requirements 6.7**
+  - [~] 5.10 Write property test for rule-check independence
+    - **Property 10: Rule check is independent of the answer**
+    - Use a test-local reference implementation of each rule to generate `terms`.
+    - **Validates: Requirements 3.5, 3.8, 3.9, 3.10**
+  - [~] 5.11 Write property test for read-only behavior
+    - **Property 11: Validation, linting and rating are read-only**
+    - Compare `var_to_str` of the argument before and after each call, and compare results of two calls.
+    - **Validates: Requirements 3.15**
+  - [~] 5.12 Write property test for lint and validation separation
+    - **Property 12: Lint warnings and validation errors are separate**
+    - **Validates: Requirements 3.16, 13.1**
+  - [~] 5.13 Write the validator example tests (`test_validator_cases`)
+    - Cases from the table in `design.md`: valid puzzles (one per rule id), incorrect answer, answer not in options, duplicate options, unknown rule id, missing rule id, missing parameter, extra parameter (including on `square`), non-integer parameter (float, string, bool), parameter out of range, malformed terms (not an array, non-integer item, too few, too many, out of range), terms that break the rule, inexact next term, `q` changed with valid `terms`, hints and options replaced, missing and unknown keys, rating out of band, empty hint, bank checks and hint lint. Assert the exact error code in each case and that no script error stops the run.
+    - _Requirements: 3.1, 3.2, 3.3, 3.5, 3.6, 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.16_
+
+  - [~] 5.14 Write property test for rubric bounds, with add/sub conditions read from `rule.n` and `max_term` and never from `terms.size()`
+    - **Property 13: Rubric rating stays within bounds**
+    - **Validates: Requirements 2.8, 2.10**
+  - [~] 5.15 Write property test for rubric monotonicity at a constant number of displayed terms
+    - **Property 14: Rubric rating does not fall when parameters or magnitudes grow, at a constant number of displayed terms**
+    - The generator keeps `terms.size()` the same on both sides of each comparison, and varies one rule parameter or the largest absolute term.
+    - **Validates: Requirements 2.10**
+  - [~] 5.16 Write property test for the effect of the number of displayed terms
+    - **Property 15: Number of displayed terms affects only the Length modifier**
+    - Test it separately from monotonicity: for equal rule, parameters and `max_term`, 4 terms score exactly 1 more than 5 to 8 terms, and 5, 6, 7 and 8 terms score the same.
+    - **Validates: Requirements 2.10**
+  - [~] 5.17 Write the rubric example tests
+    - The six worked examples in `design.md` (including `add` with `rule.n` of 11 and `add` with `rule.n` of 10 and a term above 500), and the tier-base order along the constants table (1, 5, 5, 9, 9, 13, 13, 13, 17, 17, 17).
+    - _Requirements: 2.8, 2.10, 2.13_
+
+- [ ] 6. Add the puzzle content (15 per level, 75 total)
+  - [~] 6.1 Add the ten existing puzzles at the levels the rubric gives, with `terms`, `d` and `rule`, and `q` built by `format_question(terms)`
+    - Provisional result: Beginner 5, Easy 2, Intermediate 2, Advanced 0, Expert 1. Record any change from the table in `design.md` in the Notes.
+    - _Requirements: 2.5, 2.7, 2.8, 3.1_
+  - [~] 6.2 Write 10 new Beginner and 13 new Easy puzzles with both hints, `terms`, `d` (from `rubric_rating`) and `rule`
+    - Write both `hint` and `hint_sw` for each puzzle here, and keep a note of who wrote each one, for the hint review record in task 6.7.
+    - _Requirements: 2.1, 2.5, 2.8, 3.1, 3.7_
+  - [~] 6.3 Write 13 new Intermediate puzzles
+    - Write both `hint` and `hint_sw` for each puzzle here, and keep a note of who wrote each one, for the hint review record in task 6.7.
+    - _Requirements: 2.1, 2.5, 2.8, 3.1, 3.7_
+  - [~] 6.4 Write 15 new Advanced and 14 new Expert puzzles using only the rule ids in the rule table
+    - Write both `hint` and `hint_sw` for each puzzle here, and keep a note of who wrote each one, for the hint review record in task 6.7.
+    - Advanced uses `cube`, `mul_add` with `m` of 2 and a small `n`, and `alt_add` with small `x` and `y`. Expert uses `growing_add` with varied `first` and `delta`, and more challenging `mul_add` (`m` of 3 or more, or `n` of 10 or more) and `alt_add` (`x` or `y` of 10 or more) puzzles.
+    - Do not invent a combined rule identifier. A combined rule may be introduced only after it has a precise mathematical definition in the rule table, independent support in `compute_next_term` and `check_terms_follow_rule`, validator and property tests, a rubric tier and a hint pattern, and only with your approval.
+    - If these families cannot give 14 distinct, valid, reviewable Expert puzzles, stop and report the shortfall for approval. Do not fill the gap with unvalidated puzzles.
+    - _Requirements: 2.1, 2.5, 2.8, 2.9, 3.1, 3.5, 3.7_
+  - [~] 6.5 Validate, calibrate and prepare the difficulty review for the complete bank
+    - Blocked until all of 6.1, 6.2 (Beginner and Easy), 6.3 (Intermediate) and 6.4 (Advanced and Expert) are complete, so that all five levels have their puzzles. Work through these steps in order and do not skip one:
+    - **Step 1, validate the complete bank.** Run `validate_bank()` on the whole 75-puzzle bank. It must return no errors, with 15 puzzles in each level. If it returns errors, fix the puzzle data (a person edits `BANK`, the validator never repairs) and rerun. Do not calibrate invalid or incomplete puzzle data.
+    - **Step 2, calculate the ratings.** Calculate `rubric_rating(terms, rule)` for every puzzle with the provisional rubric constants in `design.md`. Make each stored `d` equal that value (set it where it differs), and rerun step 1.
+    - **Step 3, run the automated calibration checks.** Add a `-- --calibrate` report mode to `tests/run_tests.gd` that prints PASS or FAIL for each check, and run it. There are two kinds of check. Bank checks look at the stored puzzle data: every rating is 1 to 20 and inside its level's band; each level has at least 3 distinct `d` values and no `d` value covers more than 60 percent of a level; the level means rise strictly from Beginner to Expert; and Intermediate, Advanced and Expert each use at least 2 rule ids. The report prints, for each level, the minimum, maximum and mean `d`, the number of distinct `d` values, the largest share of one `d` value, and the rule ids used. The round check looks at round selection, not at the bank: ordering within a round is produced by `RoundBuilder.build_round`, so the report calls the real `RoundBuilder.build_round(level, TOTAL_QUESTIONS, rng)` for each level with many seeded random generators (at least 100 per level), reads the `d` of the puzzles in the order the function returned them, and checks that the sequence is non-decreasing, that it has `TOTAL_QUESTIONS` puzzles, and that no puzzle repeats. The report must not sort, copy or reorder the returned puzzles before checking, and must not compute the round order itself. A failure of the round check is a fault in `RoundBuilder`, not in the bank, and is reported as such.
+    - **Step 4, one documented adjustment if a bank calibration check fails. This is the only point at which a rubric constant may change in this plan. When task 6.5 completes, the constants are frozen, whether or not the adjustment was used, and an unused adjustment is not carried forward.** If a bank check fails, one adjustment to the rubric constants is allowed, applied to the entire bank. Follow this order and do not reorder it. (a) Confirm that steps 1 and 2 passed with the current constants: `validate_bank()` clean, 15 per level, and every stored `d` equal to `rubric_rating`. (b) Record in the Notes the old constants, the new constants, the check that failed and the reason, then change the constants once. After this change do not run `validate_bank()` or the rating agreement test until (c) is done, because the stored ratings are stale and the results would not be valid. (c) Recalculate `rubric_rating(terms, rule)` for all 75 puzzles with the new constants and store each result as `d` (a person edits `BANK`, the validator never repairs). Do not move a puzzle to another level array. (d) Rerun steps 1 to 3 in full: `validate_bank()` must return zero errors for all 75 puzzles, including the rating-band check and 15 puzzles per level, and `rubric_rating` must equal `d` for every puzzle. If any puzzle is invalid, if a new rating falls outside the band of the level the puzzle is in, or if a level no longer has 15 puzzles, stop immediately, report which puzzle and which error, and accept no calibration result from that run. (e) Update the rubric worked examples and the tier-order example test to the new constants, and rerun the dependent rubric tests. Report the adjustment in every case, because the constants are a spec decision. A second adjustment is not allowed. A failure of the round check in step 3 is not fixed by changing the rubric constants.
+    - **Step 5, stop and report if it still fails.** If the checks still fail after the one adjustment, or if the bank cannot supply 15 valid puzzles for every level (for example fewer than 14 distinct valid Expert puzzles from the allowed rule families), stop. Report the exact failing check, level and numbers, or the shortfall, and wait for approval. Do not invent a rule or a combined rule, do not add unvalidated puzzles, and do not weaken or skip an acceptance check.
+    - **Step 6, prepare the human review sample.** Only after steps 1 to 4 pass: choose at least 5 puzzles per level, so at least 25 in total, including the lowest-rated and highest-rated puzzle of each level and at least one puzzle for every rule id used in the bank.
+    - **Step 7, create the review record.** Create `docs/difficulty-review.md` with one row for each sampled puzzle, with every `review_status` set to `not_reviewed`, every `reviewer` set to `not assigned`, and no verdict, date or comment entered. The author column records who wrote the puzzle.
+    - **Step 8, keep the classification provisional.** Keep the classification of the ten existing puzzles, and every `d` value, marked provisional. Do not remove the label until the human difficulty review in task 15.2 has actually been done. Formula agreement is not proof of good calibration.
+    - _Requirements: 2.1, 2.5, 2.7, 2.8, 2.10, 2.11, 2.12, 14.1, 14.7_
+  - [~] 6.6 Add the shipped-bank example tests to `tests/run_tests.gd` and run them
+    - Blocked until task 6.5 has completed successfully, that is steps 1 to 7 are done and the calibration checks pass on the final rubric constants. If 6.5 stopped with a report, this task does not start.
+    - Required, not optional. The tests assert against the final calibrated ratings and constants left by task 6.5, not against the provisional values in `design.md` if they were adjusted. `validate_bank()` returns no errors. There are 75 puzzles, 15 per level. `rubric_rating(terms, rule)` equals `d` for every puzzle. The bank checks (bounds, distribution, progression) from 6.5 step 3 are part of the normal required run, and so is the round-order check, which calls the real `RoundBuilder.build_round` and reads its output without sorting it. `lint_hints` returns no warnings for any puzzle, with no allow-list. The ten existing puzzles appear in the levels the final rubric gives.
+    - Run the test runner and report the observed result. If constants were adjusted in 6.5, also confirm the worked examples and tier-order tests use the final constants.
+    - _Requirements: 2.1, 2.7, 2.8, 2.10, 3.1, 3.2, 3.3, 3.5, 3.6, 3.8, 3.9, 13.2, 14.1, 14.6_
+  - [~] 6.7 Create the hint review record `docs/hint-review.md` (records only)
+    - Blocked until hint authoring is complete, that is the `hint` and `hint_sw` of all 75 puzzles are written in tasks 6.1 to 6.4, and task 6.6 has passed with zero lint warnings, so the hint text is final. If a hint is edited later, its row is reset to `not_reviewed`.
+    - Create the approved hint wording pattern per rule id (English and Kiswahili) and one row for each puzzle and language (150 rows). Row fields: `id` (`<level>-<index>-<lang>`), `level`, `index`, `puzzle_terms`, `rule`, `language`, `field`, `hint_text` (copied exactly from `BANK`), `author`, `reviewer`, `reviewer_type`, `review_status`, `review_date`, `comments`.
+    - This task creates records only. Every row is `not_reviewed`, every `reviewer` is `not assigned`, and `review_date` and `comments` are empty. Record each hint's author as the person who wrote it, and for the ten pre-existing hints record `pre-existing project text`. The task must not enter a reviewer name, a `passed` or `changes_requested` status, or any other statement that a human review has happened. Reviews happen in tasks 15.1 and 15.3.
+    - _Requirements: 3.14, 13.3, 13.4, 13.6, 13.8_
+  - [~] 6.8 Add release-mode checks to `tests/run_tests.gd` (`-- --release`) that read `docs/hint-review.md` and `docs/difficulty-review.md`
+    - Blocked until 6.5 and 6.7 are complete, because both records must exist.
+    - Fail unless there are 150 hint rows, every `hint_text` matches `BANK`, every hint row is `passed`, English reviewers differ from authors, no reviewer is `not assigned`, and the difficulty record has at least 5 rows per level (including the lowest and highest `d`) with every row `reviewed` and reviewer different from author. A normal run reports these as skipped. Test the checks against a prepared fake record, and against the real blank records, which must fail.
+    - _Requirements: 13.7, 13.8, 14.3, 14.4_
+
+- [~] 7. Validation gate 2: bank validation, rubric and lint
+  - Run the test runner and report passes and failures as observed. Gate 2 passes only when `validate_bank()` has no errors for 75 puzzles, `rubric_rating` equals `d`, the rating bounds, monotonicity and progression tests pass, `lint_hints` has zero warnings, and the validation, read-only and separation tests pass.
+  - Do not wire rounds into gameplay (task 10), and do not start any later UI task, while this gate is open. If the test runner could not be run, report "not run" and the gate stays open.
+  - _Requirements: 14.1, 14.6, 14.7_
+
+- [ ] 8. Add localization keys
+  - [~] 8.1 Add the new keys to both the `en` and `sw` dictionaries in `_tr()` in `scripts/main.gd`, including `how_title`, `how_body`, `about_title` and `about_body`
+    - Use the keys and text in `design.md`. Mark the Kiswahili text as pending native-speaker review.
+    - _Requirements: 1.5, 7.1, 7.6, 10.4_
+  - [~] 8.2 Add the localization parity example test (every `en` key exists in `sw` and the reverse, and each level has name and description keys)
+    - _Requirements: 1.5, 7.1_
+  - [~] 8.3 Write property test for missing-key fallback
+    - **Property 9: Missing localization key falls back to the key**
+    - **Validates: Requirements 7.5**
+
+- [ ] 9. Build the Level Screen
+  - [~] 9.1 Add `_build_level_screen()` and `_show_level_screen()` to `main.gd`
+    - Containers only, a `ScrollContainer` for the five level groups (button at least 58 px high plus a description label), HOME and language controls at least 44 px, no gold button, level names as text.
+    - _Requirements: 1.2, 1.5, 1.6, 8.1, 8.2, 8.3, 8.4, 8.6, 8.7, 8.8, 9.7_
+  - [~] 9.2 Connect the Play button to the level screen, connect each level button with `_on_level_pressed(level)`, and make `_show_home_screen()` hide the level screen
+    - _Requirements: 1.1, 1.3, 1.4, 9.5_
+  - [~] 9.3 Refresh level-screen text from `_toggle_language()` and `_refresh_home_text()`
+    - _Requirements: 7.2_
+
+- [ ] 10. Wire rounds into gameplay
+  - Blocked until task 7 (gate 2) has passed. Do not start any sub-task while gate 2 is open.
+  - [~] 10.1 Replace `puzzles` with `round_puzzles`, add `selected_level` and `rng`, and create `_start_round(level)` using `RoundBuilder.build_round` and `new_round_state`
+    - Show `round_unavailable` and stay on the level screen when the round is empty.
+    - _Requirements: 1.3, 2.2, 4.3, 5.6, 6.6_
+  - [~] 10.2 Use `RoundBuilder.is_correct`, `score_after`, `hint_for` and `result_message_key` in the answer, language and results code
+    - Keep feedback text, colors, locking and Next behavior unchanged.
+    - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.5, 5.7, 6.7_
+  - [~] 10.3 Add `level_label` to the game screen, show the level name during a Round and on results, and refresh it on language change
+    - _Requirements: 6.1, 6.2, 7.3_
+  - [~] 10.4 Make Play Again call `_start_round(selected_level)` and add the `change_level_button` (58 px, results view only)
+    - _Requirements: 6.3, 6.4, 6.5_
+
+- [ ] 11. Fix the instruction label (only if task 3 confirms the fault)
+  - [~] 11.1 Add a script-level `instruction_label` variable, assign it in `_build_interface()`, and use it in `_update_language_text()` and `_update_instruction()` instead of the node path
+    - Minimal change only. No other behavior changes.
+    - _Requirements: 12.1, 12.2, 12.3_
+  - [~] 11.2 Verify in English and Kiswahili that the instruction shows on every puzzle and after a language toggle, and record the observed result
+    - _Requirements: 12.1, 12.2_
+
+- [ ] 12. Update How to Play and About
+  - [~] 12.1 Change `_show_how_to_play()` and `_show_about()` to read title and body through `_tr`, inserting `TOTAL_QUESTIONS`
+    - Keep the dialog size at `Vector2i(420, 220)`.
+    - _Requirements: 10.1, 10.2, 10.3, 10.4, 10.5_
+  - [~] 12.2 Open each dialog in English and in Kiswahili at 420x220 and record for each whether the text fits or needs scrolling
+    - If any text does not fit in either language, stop, report the exact issue (dialog, language, the text, and which part is cut off or needs scrolling), and request approval before changing any dimension. Do not resize.
+    - _Requirements: 10.6, 10.7_
+
+- [ ] 13. Validation and regression gate 3: full verification
+  - Blocked until task 7 has passed and tasks 8 to 12 are complete. The regression in 13.3 is run for each of the five levels. Anything not run is reported as "not run" and the gate stays open.
+  - [~] 13.1 Run `godot --path . --headless --quit` and the test runner and record the observed output
+    - _Requirements: 4.4, 4.5_
+  - [~] 13.2 Run the source-search smoke checks for network, saving, accounts, ads, analytics, payments, addons, theme resources, `ui_tokens.gd` and `puzzle_validator.gd`
+    - Also confirm `puzzle_bank.gd` and `round_builder.gd` contain no `Control`, `Node`, `get_node` or `_tr`.
+    - _Requirements: 4.6, 4.7, 9.1, 9.2, 9.4, 9.6_
+  - [~] 13.3 Run the existing-gameplay regression checklist from `testing.md` for each of the five levels: home first, Play opens the level screen, ten puzzles with question, four options and hint, correct and wrong feedback, answer locking, Next enabled only after answering, results with score and message, Play Again resets state, HOME works, Word and Memory disabled
+    - _Requirements: 1.1, 1.3, 1.4, 5.2, 5.3, 5.4, 5.5, 6.1, 6.2, 6.3, 6.4, 6.5, 9.3, 9.5_
+  - [~] 13.4 Run the localization and layout checks: both languages on the home screen, level screen, mid-question, after answering and on results, Kiswahili clipping checks, touch emulation and mouse, 540x960 and other portrait sizes, and minimum heights (level buttons, Next, Play Again and Change Level at 58 px, HOME and language at 44 px)
+    - List anything not run as "not run".
+    - _Requirements: 7.2, 7.3, 7.4, 8.1, 8.2, 8.3, 8.4, 8.5, 12.1, 12.2_
+  - [~] 13.5 Report the dialog-fit record from task 12.2, giving for any dialog that does not fit the exact issue (dialog, language, text and what is cut off), and request approval before any dimension is changed
+    - _Requirements: 10.6, 10.7_
+
+- [ ] 14. Update steering and design documents (only after task 13 passes, and only with the approval already given)
+  - Blocked until task 13 (gate 3) has passed. No steering document or `docs/design-system.md` is edited before then.
+  - [~] 14.1 In `coding-standards.md`, replace the Data-Driven Puzzles sentence that requires `Resource` or JSON with the wording proposed in `design.md`, and update the puzzle shape to `q`, `terms`, `a`, `o`, `hint`, `hint_sw`, `d`, `rule`
+    - _Requirements: 9.8_
+  - [~] 14.2 Update `product.md`, `structure.md` and `tech.md` for the new files, the level screen, the puzzle shape, and `PuzzleBank` replacing the `puzzles` array in `main.gd`
+    - _Requirements: 9.8_
+  - [~] 14.3 Update `docs/design-system.md` for the level screen as built
+    - _Requirements: 8.6, 9.8_
+
+- [ ] 15. Release gates: English hint review, difficulty review, Kiswahili review and release readiness
+  - Every sub-task needs a real review by a real person. Do not enter a name, a result or a date that has not happened, and do not assign fictional reviewers. Gate tasks are not optional.
+  - [~] 15.1 Gate 4a, independent English hint review. A person other than each hint's author reviews every `hint` against its `rule` and `terms` and records the result in `docs/hint-review.md` (75 `en` rows)
+    - Each row records author, reviewer, `reviewer_type` `independent_english`, `review_status`, date and comments. The reviewer must differ from the author.
+    - _Requirements: 13.3, 13.4, 13.6, 13.8, 14.3_
+  - [~] 15.2 Gate 4b, representative difficulty review. A reviewer who did not write each sampled puzzle judges at least 5 puzzles per level (at least 25 in total, including the lowest-rated and highest-rated of each level and every rule id in use) as `too_easy`, `appropriate` or `too_hard`, and comments on the order within the level. Results go in `docs/difficulty-review.md`
+    - If more than 20 percent of a level's sample is judged misplaced, stop, report the evidence (level, puzzles, verdicts and counts) and request explicit approval. Do not change any rubric constant in this task, and do not recompute ratings. The constants are frozen after task 6.5 and change only under "Rubric change control" in `design.md`. Record the review result and the decision per level.
+    - _Requirements: 2.11, 2.12, 14.3_
+  - [~] 15.3 Gate 5, native-speaker Kiswahili review. A native Kiswahili speaker reviews all new Kiswahili text: level names (especially "Ya Juu" and "Mtaalamu"), all five level descriptions, `choose_level`, `change_level`, `round_unavailable`, How to Play and About text, and every `hint_sw` (75 `sw` rows in `docs/hint-review.md`)
+    - Record reviewer, `reviewer_type` `native_kiswahili`, result, date and comments in `docs/hint-review.md` and in the Notes.
+    - _Requirements: 11.1, 11.2, 11.3, 13.5, 13.6, 14.3_
+  - [~] 15.4 Apply requested changes from 15.1 to 15.3, revalidate and retest the changed content, and send every affected human-review row back through a real review
+    - Skip this task only if 15.1 to 15.3 requested no change. Record "no changes requested" in the Notes in that case.
+    - **Apply.** Make only the requested changes. A person edits `BANK` and the localization dictionaries. The validator never repairs data.
+    - **Revalidate and retest.** After any change, rerun `validate_bank()` and the full test runner (validation, read-only, lint, rubric, progression and round-order checks, and localization parity) and report the observed result. If the change touches round selection or order, rerun the `RoundBuilder` checks. If the change touches a dialog text, reopen both dialogs at 420x220 in English and in Kiswahili and record the fit again (report any problem and request approval before changing a dimension). If the change touches layout or flow, rerun the affected part of the task 13 regression. Gate 2 and gate 3 results that the change could affect are no longer valid until they are rerun.
+    - **Reset the affected review rows to `not_reviewed`.** Set `review_status` to `not_reviewed` and clear `review_date`, `reviewer` (to `not assigned`) and the earlier comments' result, keeping a note of the requested change, for each row that the change affects:
+      - an edited `hint`: that puzzle's `en` row in `docs/hint-review.md`, with `hint_text` updated to the new text;
+      - an edited `hint_sw`: that puzzle's `sw` row, with `hint_text` updated;
+      - an edited `terms`, `rule`, `a`, `o` or `q`: both the `en` and `sw` rows of that puzzle (because each hint must still match the changed puzzle), and the puzzle's row in `docs/difficulty-review.md` if it is in the sample;
+      - a changed `d` on its own, made by editing a puzzle (it must still equal `rubric_rating`): the puzzle's row in `docs/difficulty-review.md` if it is in the sample, and any sample row whose lowest or highest rating status changed;
+      - a change to the rubric constants: not allowed in this task. If a review shows a need to change them, stop, report the evidence and request explicit approval. If approval is given, revise the Spec and the recalibration procedure first, then follow the order in "Rubric change control" in `design.md`: validate the bank before the change, change the constants once, recalculate and store all 75 ratings, run the complete `validate_bank()` with zero errors and the rating agreement test, run the full calibration report, the real `RoundBuilder` checks and the dependent tests, and then reset every difficulty-review row to `not_reviewed` and repeat the real difficulty review. Do not treat an unused task 6.5 adjustment as permission for this change.
+      - an edited Kiswahili UI string (level names, level descriptions, `choose_level`, `change_level`, `round_unavailable`, How to Play or About text): the Kiswahili native-speaker UI review item in the Notes review record goes back to `not done`.
+    - **Keep them unreviewed until a real review happens.** A reset row stays `not_reviewed` until the appropriate person has actually reviewed the changed content: an English hint by a reviewer who is not its author (task 15.1 repeated), a Kiswahili hint or string by a native Kiswahili speaker (task 15.3 repeated), and a difficulty row by a reviewer who did not write the puzzle (task 15.2 repeated). Do not set a row to `passed` or `reviewed`, do not name a reviewer, and do not carry an old result over to changed content. If the same reviewer is not available, a reviewer is assigned only when a real person is named by you. Do not invent one.
+    - **Repeat 15.1 to 15.3 for the reset rows only**, then return here and confirm no row is still `not_reviewed`. Unchanged rows keep their recorded result only if their `hint_text` and puzzle data still match `BANK`.
+    - If any changed content has not been reviewed again, gates 4 and 5 stay open and task 15.5 cannot pass.
+    - _Requirements: 10.6, 10.7, 11.4, 13.2, 13.3, 13.4, 13.5, 13.6, 14.2, 14.3, 14.5, 14.7_
+  - [~] 15.5 Gate 6, release readiness. Confirm gates 1 to 5 have passed, and run `godot --path . --headless --script res://tests/run_tests.gd -- --release`
+    - The release-mode run must pass: 150 hint rows all `passed` with `hint_text` matching `BANK`, English reviewers different from authors, no reviewer `not assigned`, and the difficulty record complete. Report the observed output.
+    - 15.5 cannot pass while any hint row or difficulty row is `not_reviewed` or `changes_requested`, while any content changed in 15.4 has not been revalidated, retested and reviewed again, or while the Kiswahili UI review item is `not done`. If any item is missing or the run could not be made, the release is not ready. Report which item.
+    - _Requirements: 11.4, 11.5, 13.2, 13.7, 14.3, 14.4, 14.7_
+
+## Notes
+
+### Assumptions
+
+- Puzzle data, rule definitions, validation, rubric rating and hint linting are all in `scripts/puzzle_bank.gd`. `scripts/puzzle_validator.gd` is not created. Round logic is in `scripts/round_builder.gd`, and UI in `scripts/main.gd`.
+- Each puzzle has the eight keys `q`, `terms`, `a`, `o`, `hint`, `hint_sw`, `d`, `rule`. `q` is exactly the output of `format_question(terms)` in this milestone. The validator never reads numbers from `q`.
+- The math validator computes the next term from `terms` and `rule` only, and compares it with `a`. It does not use `q`, `o` or hint text. The validator, lint and rating functions are read-only.
+- No combined rule identifier is used. Expert uses `growing_add` with varied parameters and more challenging `mul_add` and `alt_add` puzzles. A combined rule needs a precise mathematical definition and independent validator support before it can be introduced.
+- One shared rubric sets every `d`: tier base plus up to three modifiers, ratings 1 to 20. The proposed constants are in `design.md`. The constants and the classification of the ten existing puzzles are provisional until the complete bank is authored, calibrated (task 6.5) and the human difficulty review (task 15.2) is complete.
+- In the rubric, `rule.n` and the other names are rule parameters, not term counts. The number of displayed terms is `terms.size()` (4 to 8) and only the Length modifier uses it. Monotonicity is tested at a constant number of displayed terms, and term-count effects are tested separately.
+- Formula agreement is not proof of good calibration. Calibration is also checked by bounds, monotonicity and progression tests, and by a recorded human sample review.
+- Hint lint warnings (`HINT_*`) are separate from validation errors. The shipped bank has zero lint warnings and no allow-list.
+- Math validation does not prove hint accuracy. Hints need recorded human review with an independent English reviewer and a native Kiswahili reviewer.
+- Review records are `docs/hint-review.md` (150 rows, one per puzzle and language) and `docs/difficulty-review.md` (sample rows). Their fields are defined in `design.md`.
+- Godot 4.8 is available to run `godot --path . --headless --quit` and the test runner. If it is not, those checks are recorded as "not run" and their gates stay open.
+- `TOTAL_QUESTIONS` stays 10, `PUZZLES_PER_LEVEL` is 15, there are five levels, and the result thresholds stay at 8 and 5.
+- Dialogs stay at 420x220. Selected level and results are not saved. Offline-first rules stay in force.
+- The instruction-label node-path fault was confirmed by observation in task 3.1 (see "Task 3 record" below). Task 11 therefore runs.
+- Steering and `docs/design-system.md` are edited only in task 14, after gate 3.
+
+### Dependencies
+
+- Task 1 before 2, 5 and 6. Within task 1: 1.1, then 1.2, then 1.3, 1.4 and 1.5. Task 2 before 5 and 10.
+- Tasks 5.13 to 5.17 need 1.2 to 1.5. Task 5.1 includes release mode, which is exercised in task 15.5.
+- Task 6 needs the rubric from 1.5 and the rule set from 1.2. Task 6.5 needs all of 6.1, 6.2, 6.3 and 6.4, and `RoundBuilder.build_round` from task 2.1 for its round check. After the one permitted adjustment in 6.5, the whole bank must pass `validate_bank()` again before the recalibration is accepted. Task 6.6 needs 6.5 to have completed successfully. Task 6.7 needs the hints written in 6.1 to 6.4 and a passing 6.6. Task 6.8 needs 6.5 and 6.7.
+- Task 7 (gate 2) needs 5, 6.5 and 6.6. Task 10 needs task 7. No UI wiring starts before gate 2 passes.
+- Task 8 before 9, 10 and 12. Task 9 before 10. Task 3 is independent. Task 11 follows task 10.
+- Task 13 (gate 3) follows 7 to 12. Task 14 starts only after task 13 passes. Task 15 starts only after task 13 passes, and needs the final text from tasks 6, 8 and 12 and the records from 6.7 and 6.8.
+- Within task 15: 15.1, 15.2 and 15.3 can run in parallel with different people. 15.4 follows them. If 15.4 changes any content, the affected reviews in 15.1 to 15.3 are repeated for the reset rows only, and 15.4 is then confirmed again. 15.5 follows 15.4 and cannot pass while any row is `not_reviewed`.
+
+### Gates
+
+| Gate | Task | Blocks |
+|---|---|---|
+| 1. Scripts load | 4 | Tests and content work |
+| 2. Bank validation, rubric and lint | 7 | Round wiring (task 10) and everything after |
+| 3. Regression, localization and dialog fit | 13 | Steering updates (14) and review gates (15) |
+| 4. English hint review and difficulty review | 15.1, 15.2, repeated through 15.4 for any changed content | Release readiness |
+| 5. Kiswahili native-speaker review | 15.3, repeated through 15.4 for any changed content | Release readiness |
+| 6. Release readiness and release-mode test | 15.5 | Release |
+
+No gate task is optional, and no implementation or release task can pass a gate without the actual run or recorded review.
+
+### Unresolved decisions
+
+- Rubric constants: proposed in `design.md`, confirmed in task 6.5 with at most one documented adjustment for the whole bank, and frozen when task 6.5 completes. Tasks 15.2 and 15.4 must not change them. If a review shows a need, work stops for explicit approval and a revised Spec and recalibration procedure ("Rubric change control" in `design.md`).
+- Expert supply: whether `growing_add` with varied parameters and challenging `mul_add` and `alt_add` give 14 distinct, valid, reviewable Expert puzzles. A shortfall is reported for approval. No combined rule is invented.
+- `docs/difficulty-review.md` as the location of the difficulty review record, to be confirmed.
+- Dialog fit at 420x220 in both languages, known only after testing. Any problem is reported with the exact dialog, language and text, and no dimension changes without approval.
+- Reviewers: the independent English hint reviewer, the difficulty reviewer and the Kiswahili native speaker are not assigned, and no review has taken place.
+
+### Task 3 record (instruction label)
+
+**Task 3.1, observation (Godot 4.8 headless, temporary probe script outside the project, deleted afterwards; `main.gd` unchanged):**
+
+- Child names under the root `AfriMind`: `@ColorRect@2`, `@MarginContainer@3`, `HomeScreen`.
+- Under the card: `@MarginContainer@3 > @VBoxContainer@4 > @PanelContainer@11 > CardVBox > InstructionLabel`. Only `CardVBox` and `InstructionLabel` have names given in code. The containers created without a name get auto-generated `@Class@N` names.
+- `get_node_or_null("MarginContainer/VBoxContainer/PanelContainer/CardVBox/InstructionLabel")` returned null (`PATH_RESOLVES: false`).
+- `find_child("InstructionLabel", true, false)` found the node at `@MarginContainer@3/@VBoxContainer@4/@PanelContainer@11/CardVBox/InstructionLabel`.
+- After `_start_number_game()` and `_update_language_text()` with `language` set to `en` and then `sw`, the label text stayed `''`. `_tr("instruction")` returned the correct text in each language. `_update_instruction()` uses the same path string and fails in the same way, but was not called separately.
+- The label is visible in the tree once the game starts, so the empty text is the reason no instruction line shows.
+- Result: the fault is **confirmed**.
+
+**Task 3.2, decision:** fix it in task 11 (task 11.1: a script-level `instruction_label` variable assigned in `_build_interface()` and used in `_update_language_text()` and `_update_instruction()`). No change has been made to `main.gd`, and none is made before task 11.
+
+**Still outstanding:** visual verification of the instruction line on the running puzzle screen, in English and in Kiswahili, was **not run** (headless runs cannot show it). It is required in task 11.2, and the "before" state should also be observed visually if possible. The text-property observation above is not a visual check.
+
+### Specification decisions (approved by the user, 16 December 2026)
+
+1. **Hints.** A `hint` or `hint_sw` that is not a `String`, is empty, or is whitespace only is `BAD_HINT` only. A wrong-type hint does not also report `WRONG_TYPE`. A missing key is `MISSING_KEY`.
+2. **Options.** An answer that is absent from `o` or appears more than once in `o` is `ANSWER_NOT_IN_OPTIONS`. A repeated answer therefore reports both `BAD_OPTIONS` (not four distinct values) and `ANSWER_NOT_IN_OPTIONS`.
+3. **`rubric_rating`.** Returns -1 for malformed terms, an unknown rule id, and any rule with a missing, extra, non-integer or out-of-range parameter.
+4. **`RoundBuilder.hint_for`.** Returns `hint_sw` for language `"sw"` and `hint` for any other value. It returns `""` if the value is missing or not a `String`. (Today's `main.gd` `_get_hint` tests for `"en"` instead; both behave the same for `en` and `sw`. Task 10 replaces it.)
+5. **Skipped arithmetic.** `validate_puzzle` does not call `compute_next_term` or `check_terms_follow_rule` when `terms` is not an Array or `rule` is not a Dictionary. This was verified by an instrumented scratch copy (call counter), not only from the error lists.
+
+### Gate 1 record (task 4: logic scripts load)
+
+- **Date:** 16 December 2026 (system date 2026-12-16).
+- **Status:** PASSED.
+- **Command:** `godot --path c:\Development\AfriMind --headless --quit`, run as `C:\Users\Admin\Downloads\Compressed\godot\godot.exe` (Godot Engine v4.8.stable.official.6b1d9928d). The earlier executable path used in tasks 1 to 2 no longer exists, so the executable in `...\Compressed\godot\` was used.
+- **Exit code:** 0 (read from the process object after the run).
+- **Output observed:** stdout was only the version banner `Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org`. stderr was empty (0 bytes). No parse or runtime errors.
+- **Supplementary check, because `--quit` alone loads `main.tscn` and does not compile the new scripts:** a temporary script outside the project (deleted afterwards) ran with `--headless --quit-after 300 --script` and loaded `res://scripts/puzzle_bank.gd` and `res://scripts/round_builder.gd`. It wrote `puzzle_bank loaded: true` and `round_builder loaded: true` (`can_instantiate()`), and stderr was empty. The exit code of this second run was not captured, so none is claimed for it.
+- **Scope:** Gate 1 shows only that the logic scripts load without script errors. It does not cover the permanent tests (task 5), the shipped bank (still empty), Gate 2, the instruction-label visual check (not run) or any gameplay regression.
+
+### Review record (fill in only when a review actually happens)
+
+- Independent English hint reviewer: not assigned.
+- Difficulty reviewer: not assigned.
+- Kiswahili native-speaker reviewer: not assigned.
+- English hint review date and result: not done.
+- Difficulty review date and result: not done.
+- Kiswahili review date and result: not done.
+- Requested changes: none recorded.
+- `docs/hint-review.md` status: not created.
+- `docs/difficulty-review.md` status: not created.
+
+## Task Dependency Graph
+
+```json
+{
+  "waves": [
+    { "id": 0, "tasks": ["1.1", "3.1"] },
+    { "id": 1, "tasks": ["1.2"] },
+    { "id": 2, "tasks": ["1.3", "1.4", "2.1"] },
+    { "id": 3, "tasks": ["1.5", "2.2", "3.2"] },
+    { "id": 4, "tasks": ["4"] },
+    { "id": 5, "tasks": ["5.1", "6.1", "8.1"] },
+    { "id": 6, "tasks": ["5.2", "5.3", "5.4", "5.5", "5.6", "5.7", "5.8", "5.9", "5.10", "5.11", "5.12", "5.13", "5.14", "5.15", "5.16", "5.17", "6.2", "8.2", "8.3", "9.1"] },
+    { "id": 7, "tasks": ["6.3", "9.2"] },
+    { "id": 8, "tasks": ["6.4", "9.3"] },
+    { "id": 9, "tasks": ["6.5"] },
+    { "id": 10, "tasks": ["6.6"] },
+    { "id": 11, "tasks": ["6.7", "7"] },
+    { "id": 12, "tasks": ["6.8", "10.1"] },
+    { "id": 13, "tasks": ["10.2"] },
+    { "id": 14, "tasks": ["10.3", "10.4"] },
+    { "id": 15, "tasks": ["11.1", "12.1"] },
+    { "id": 16, "tasks": ["11.2", "12.2"] },
+    { "id": 17, "tasks": ["13.1", "13.2"] },
+    { "id": 18, "tasks": ["13.3", "13.4", "13.5"] },
+    { "id": 19, "tasks": ["14.1", "14.2", "14.3", "15.1", "15.2", "15.3"] },
+    { "id": 20, "tasks": ["15.4"] },
+    { "id": 21, "tasks": ["15.5"] }
+  ]
+}
+```

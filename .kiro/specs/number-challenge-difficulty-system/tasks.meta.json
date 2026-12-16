@@ -1,0 +1,557 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1.1 Create `scripts/puzzle_bank.gd` (Part 1: data) with `LEVELS`, `PUZZLES_PER_LEVEL`, `MIN_TERMS`, `MAX_TERMS`, `MAX_ABS_VALUE`, `MAX_PARAM`, `RATING_BANDS`, `RULES`, the `ERR_*` codes, an empty `BANK` entry per level, and `has_level`, `get_puzzles` (deep copy), `count_puzzles` and `get_bank`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416292990
+      },
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416345500
+      },
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416559863
+      }
+    ],
+    "1.2 Implement Part 2: `compute_next_term(terms, rule)` and `check_terms_follow_rule(terms, rule)` for `add`, `sub`, `mul`, `div`, `square`, `cube`, `fibonacci`, `growing_add`, `mul_add` and `alt_add`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416294263
+      },
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416574796
+      },
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416717075
+      }
+    ],
+    "1.3 Implement Part 3: `format_question(terms)`, `validate_puzzle(puzzle, level)` and `validate_bank(bank, min_per_level)`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416294604
+      },
+      {
+        "executionId": "c0a9bfd0-b747-4012-ac45-58eeb40e0359",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417062931
+      },
+      {
+        "executionId": "c0a9bfd0-b747-4012-ac45-58eeb40e0359",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417183245
+      }
+    ],
+    "1.4 Implement `lint_hints(puzzle)` returning `HINT_CONTAINS_ANSWER` and `HINT_MISSING_PARAM` warnings": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416294793
+      },
+      {
+        "executionId": "c0a9bfd0-b747-4012-ac45-58eeb40e0359",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417200621
+      },
+      {
+        "executionId": "c0a9bfd0-b747-4012-ac45-58eeb40e0359",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417413720
+      }
+    ],
+    "1.5 Implement `rubric_rating(terms, rule)` using the rubric in `design.md`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416294974
+      },
+      {
+        "executionId": "9eb01b2c-a09e-452c-87e6-3f96260b15e8",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417555332
+      },
+      {
+        "executionId": "9eb01b2c-a09e-452c-87e6-3f96260b15e8",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417726416
+      }
+    ],
+    "2.1 Create `scripts/round_builder.gd` with `build_round(level, count, rng)`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416295749
+      },
+      {
+        "executionId": "c0a9bfd0-b747-4012-ac45-58eeb40e0359",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417074186
+      },
+      {
+        "executionId": "c0a9bfd0-b747-4012-ac45-58eeb40e0359",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417183708
+      }
+    ],
+    "2.2 Add `is_correct`, `score_after`, `hint_for`, `result_message_key` and `new_round_state`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416295965
+      },
+      {
+        "executionId": "9eb01b2c-a09e-452c-87e6-3f96260b15e8",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417567103
+      },
+      {
+        "executionId": "9eb01b2c-a09e-452c-87e6-3f96260b15e8",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417727379
+      }
+    ],
+    "3.1 Verify the suspected node-path fault by observation, with no change to `main.gd`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416296219
+      },
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416346349
+      },
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416560374
+      }
+    ],
+    "3.2 Record the decision: fix in task 11 if confirmed, or no change if not confirmed": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416296523
+      },
+      {
+        "executionId": "d35d226b-d898-4eb7-912c-9320ee9b3fbd",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416954803
+      }
+    ],
+    "4. Validation gate 1: logic scripts load": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416296802
+      },
+      {
+        "executionId": "b1c6c375-27db-42ee-b9e0-b1ed9f6a89a0",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797419457086
+      }
+    ],
+    "5.1 Create `tests/run_tests.gd` (extends `SceneTree`) with a seeded `RandomNumberGenerator`, PASS/FAIL printing, error printing as `<level>[<index>] <field> <code>: <message>`, a non-zero exit code on failure, and a `-- --release` mode for the review-record checks (skipped in a normal run)": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416297069
+      }
+    ],
+    "5.2 Write property test for round composition": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416297295
+      }
+    ],
+    "5.3 Write property test for round ordering": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416297535
+      }
+    ],
+    "5.4 Write property test for the puzzle validator": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416297751
+      }
+    ],
+    "5.5 Write property test for duplicate terms": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416298149
+      }
+    ],
+    "5.6 Write property test for scoring": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416298507
+      }
+    ],
+    "5.7 Write property test for hint language": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416298779
+      }
+    ],
+    "5.8 Write property test for round state reset": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416299007
+      }
+    ],
+    "5.9 Write property test for result message": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416299240
+      }
+    ],
+    "5.10 Write property test for rule-check independence": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416299551
+      }
+    ],
+    "5.11 Write property test for read-only behavior": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416299830
+      }
+    ],
+    "5.12 Write property test for lint and validation separation": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416300050
+      }
+    ],
+    "5.13 Write the validator example tests (`test_validator_cases`)": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416300279
+      }
+    ],
+    "5.14 Write property test for rubric bounds, with add/sub conditions read from `rule.n` and `max_term` and never from `terms.size()`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416300512
+      }
+    ],
+    "5.15 Write property test for rubric monotonicity at a constant number of displayed terms": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416300814
+      }
+    ],
+    "5.16 Write property test for the effect of the number of displayed terms": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416301133
+      }
+    ],
+    "5.17 Write the rubric example tests": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416301428
+      }
+    ],
+    "6.1 Add the ten existing puzzles at the levels the rubric gives, with `terms`, `d` and `rule`, and `q` built by `format_question(terms)`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416301669
+      }
+    ],
+    "6.2 Write 10 new Beginner and 13 new Easy puzzles with both hints, `terms`, `d` (from `rubric_rating`) and `rule`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416301915
+      }
+    ],
+    "6.3 Write 13 new Intermediate puzzles": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416302327
+      }
+    ],
+    "6.4 Write 15 new Advanced and 14 new Expert puzzles using only the rule ids in the rule table": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416302579
+      }
+    ],
+    "6.5 Validate, calibrate and prepare the difficulty review for the complete bank": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416302807
+      }
+    ],
+    "6.6 Add the shipped-bank example tests to `tests/run_tests.gd` and run them": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416303032
+      }
+    ],
+    "6.7 Create the hint review record `docs/hint-review.md` (records only)": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416303280
+      }
+    ],
+    "6.8 Add release-mode checks to `tests/run_tests.gd` (`-- --release`) that read `docs/hint-review.md` and `docs/difficulty-review.md`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416303551
+      }
+    ],
+    "7. Validation gate 2: bank validation, rubric and lint": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416303761
+      }
+    ],
+    "8.1 Add the new keys to both the `en` and `sw` dictionaries in `_tr()` in `scripts/main.gd`, including `how_title`, `how_body`, `about_title` and `about_body`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416304050
+      }
+    ],
+    "8.2 Add the localization parity example test (every `en` key exists in `sw` and the reverse, and each level has name and description keys)": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416304246
+      }
+    ],
+    "8.3 Write property test for missing-key fallback": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416304453
+      }
+    ],
+    "9.1 Add `_build_level_screen()` and `_show_level_screen()` to `main.gd`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416304668
+      }
+    ],
+    "9.2 Connect the Play button to the level screen, connect each level button with `_on_level_pressed(level)`, and make `_show_home_screen()` hide the level screen": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416304924
+      }
+    ],
+    "9.3 Refresh level-screen text from `_toggle_language()` and `_refresh_home_text()`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416305117
+      }
+    ],
+    "10.1 Replace `puzzles` with `round_puzzles`, add `selected_level` and `rng`, and create `_start_round(level)` using `RoundBuilder.build_round` and `new_round_state`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416305333
+      }
+    ],
+    "10.2 Use `RoundBuilder.is_correct`, `score_after`, `hint_for` and `result_message_key` in the answer, language and results code": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416305561
+      }
+    ],
+    "10.3 Add `level_label` to the game screen, show the level name during a Round and on results, and refresh it on language change": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416305784
+      }
+    ],
+    "10.4 Make Play Again call `_start_round(selected_level)` and add the `change_level_button` (58 px, results view only)": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416306013
+      }
+    ],
+    "11.1 Add a script-level `instruction_label` variable, assign it in `_build_interface()`, and use it in `_update_language_text()` and `_update_instruction()` instead of the node path": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416306223
+      }
+    ],
+    "11.2 Verify in English and Kiswahili that the instruction shows on every puzzle and after a language toggle, and record the observed result": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416306449
+      }
+    ],
+    "12.1 Change `_show_how_to_play()` and `_show_about()` to read title and body through `_tr`, inserting `TOTAL_QUESTIONS`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416306651
+      }
+    ],
+    "12.2 Open each dialog in English and in Kiswahili at 420x220 and record for each whether the text fits or needs scrolling": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416306867
+      }
+    ],
+    "13.1 Run `godot --path . --headless --quit` and the test runner and record the observed output": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416307156
+      }
+    ],
+    "13.2 Run the source-search smoke checks for network, saving, accounts, ads, analytics, payments, addons, theme resources, `ui_tokens.gd` and `puzzle_validator.gd`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416307511
+      }
+    ],
+    "13.3 Run the existing-gameplay regression checklist from `testing.md` for each of the five levels: home first, Play opens the level screen, ten puzzles with question, four options and hint, correct and wrong feedback, answer locking, Next enabled only after answering, results with score and message, Play Again resets state, HOME works, Word and Memory disabled": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416307724
+      }
+    ],
+    "13.4 Run the localization and layout checks: both languages on the home screen, level screen, mid-question, after answering and on results, Kiswahili clipping checks, touch emulation and mouse, 540x960 and other portrait sizes, and minimum heights (level buttons, Next, Play Again and Change Level at 58 px, HOME and language at 44 px)": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416307959
+      }
+    ],
+    "13.5 Report the dialog-fit record from task 12.2, giving for any dialog that does not fit the exact issue (dialog, language, text and what is cut off), and request approval before any dimension is changed": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416308189
+      }
+    ],
+    "14.1 In `coding-standards.md`, replace the Data-Driven Puzzles sentence that requires `Resource` or JSON with the wording proposed in `design.md`, and update the puzzle shape to `q`, `terms`, `a`, `o`, `hint`, `hint_sw`, `d`, `rule`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416308414
+      }
+    ],
+    "14.2 Update `product.md`, `structure.md` and `tech.md` for the new files, the level screen, the puzzle shape, and `PuzzleBank` replacing the `puzzles` array in `main.gd`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416308663
+      }
+    ],
+    "14.3 Update `docs/design-system.md` for the level screen as built": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416308898
+      }
+    ],
+    "15.1 Gate 4a, independent English hint review. A person other than each hint's author reviews every `hint` against its `rule` and `terms` and records the result in `docs/hint-review.md` (75 `en` rows)": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416309180
+      }
+    ],
+    "15.2 Gate 4b, representative difficulty review. A reviewer who did not write each sampled puzzle judges at least 5 puzzles per level (at least 25 in total, including the lowest-rated and highest-rated of each level and every rule id in use) as `too_easy`, `appropriate` or `too_hard`, and comments on the order within the level. Results go in `docs/difficulty-review.md`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416309399
+      }
+    ],
+    "15.3 Gate 5, native-speaker Kiswahili review. A native Kiswahili speaker reviews all new Kiswahili text: level names (especially \"Ya Juu\" and \"Mtaalamu\"), all five level descriptions, `choose_level`, `change_level`, `round_unavailable`, How to Play and About text, and every `hint_sw` (75 `sw` rows in `docs/hint-review.md`)": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416309626
+      }
+    ],
+    "15.4 Apply requested changes from 15.1 to 15.3, revalidate and retest the changed content, and send every affected human-review row back through a real review": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416309864
+      }
+    ],
+    "15.5 Gate 6, release readiness. Confirm gates 1 to 5 have passed, and run `godot --path . --headless --script res://tests/run_tests.gd -- --release`": [
+      {
+        "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416310076
+      }
+    ],
+    "3. Investigate the instruction-label lookup in `_update_language_text`": [
+      {
+        "executionId": "d35d226b-d898-4eb7-912c-9320ee9b3fbd",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797416955205
+      }
+    ],
+    "1. Create the puzzle bank script (data, rule math, validation, rating, lint)": [
+      {
+        "executionId": "9eb01b2c-a09e-452c-87e6-3f96260b15e8",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417726775
+      }
+    ],
+    "2. Create the round builder script": [
+      {
+        "executionId": "9eb01b2c-a09e-452c-87e6-3f96260b15e8",
+        "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
+        "timestamp": 1797417727618
+      }
+    ]
+  }
+}
