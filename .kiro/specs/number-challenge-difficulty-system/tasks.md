@@ -48,16 +48,16 @@ Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rub
   - Run `godot --path . --headless --quit` and confirm no parse or runtime errors. Report the output as observed.
 
 - [ ] 5. Create the test runner and automated tests
-  - [~] 5.1 Create `tests/run_tests.gd` (extends `SceneTree`) with a seeded `RandomNumberGenerator`, PASS/FAIL printing, error printing as `<level>[<index>] <field> <code>: <message>`, a non-zero exit code on failure, and a `-- --release` mode for the review-record checks (skipped in a normal run)
+  - [x] 5.1 Create `tests/run_tests.gd` (extends `SceneTree`) with a seeded `RandomNumberGenerator`, PASS/FAIL printing, error printing as `<level>[<index>] <field> <code>: <message>`, a non-zero exit code on failure, and a `-- --release` mode for the review-record checks (skipped in a normal run)
     - Run with `godot --path . --headless --script res://tests/run_tests.gd`. No third-party addon.
     - _Requirements: 4.5_
-  - [~] 5.2 Write property test for round composition
+  - [x] 5.2 Write property test for round composition
     - **Property 1: Round composition**
     - **Validates: Requirements 2.2, 2.4, 2.6, 5.6**
-  - [~] 5.3 Write property test for round ordering
+  - [x] 5.3 Write property test for round ordering
     - **Property 2: Round ordering**
     - **Validates: Requirements 2.3**
-  - [~] 5.4 Write property test for the puzzle validator
+  - [x] 5.4 Write property test for the puzzle validator
     - **Property 3: Validator accepts exactly the valid puzzles**
     - **Validates: Requirements 3.1, 3.2, 3.3, 3.11, 3.12, 3.13**
   - [~] 5.5 Write property test for duplicate terms
@@ -106,7 +106,7 @@ Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rub
     - _Requirements: 2.8, 2.10, 2.13_
 
 - [ ] 6. Add the puzzle content (15 per level, 75 total)
-  - [~] 6.1 Add the ten existing puzzles at the levels the rubric gives, with `terms`, `d` and `rule`, and `q` built by `format_question(terms)`
+  - [x] 6.1 Add the ten existing puzzles at the levels the rubric gives, with `terms`, `d` and `rule`, and `q` built by `format_question(terms)`
     - Provisional result: Beginner 5, Easy 2, Intermediate 2, Advanced 0, Expert 1. Record any change from the table in `design.md` in the Notes.
     - _Requirements: 2.5, 2.7, 2.8, 3.1_
   - [~] 6.2 Write 10 new Beginner and 13 new Easy puzzles with both hints, `terms`, `d` (from `rubric_rating`) and `rule`
@@ -329,6 +329,14 @@ No gate task is optional, and no implementation or release task can pass a gate 
 4. **`RoundBuilder.hint_for`.** Returns `hint_sw` for language `"sw"` and `hint` for any other value. It returns `""` if the value is missing or not a `String`. (Today's `main.gd` `_get_hint` tests for `"en"` instead; both behave the same for `en` and `sw`. Task 10 replaces it.)
 5. **Skipped arithmetic.** `validate_puzzle` does not call `compute_next_term` or `check_terms_follow_rule` when `terms` is not an Array or `rule` is not a Dictionary. This was verified by an instrumented scratch copy (call counter), not only from the error lists.
 
+### Edited pre-existing hints (for task 6.7)
+- **Date:** 16 December 2026.
+- **Puzzle:** easy[0], terms [3, 6, 12, 24], rule mul, n=2.
+- **hint:** old "Double the previous number." -> new "Multiply by 2 each time."
+- **hint_sw:** old "Zidisha namba iliyotangulia mara mbili." -> new "Zidisha kwa 2 kila mara."
+- **Reason:** lint warning HINT_MISSING_PARAM, because the number 2 was absent from both hints.
+- **Approval:** approved by the user.
+- **Consequence for task 6.7:** these two hints are NOT unmodified pre-existing project text. Task 6.7 must record their author as "pre-existing project text, reworded 16 December 2026 with user approval" (or equivalent), and their rows start as `not_reviewed` with the reworded text.
 ### Gate 1 record (task 4: logic scripts load)
 
 - **Date:** 16 December 2026 (system date 2026-12-16).

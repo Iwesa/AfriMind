@@ -55,13 +55,29 @@ const ERR_DUPLICATE_TERMS := "DUPLICATE_TERMS"
 const ERR_TOO_FEW_PUZZLES := "TOO_FEW_PUZZLES"
 const ERR_BAD_BANK := "BAD_BANK"
 
-# Level -> Array of puzzles. Content is added in later tasks.
+# Level -> Array of puzzles. The ten existing puzzles are placed by the rubric.
+# The classification is provisional until the complete bank is authored and reviewed.
+# More content is added in later tasks.
 const BANK := {
-    "beginner": [],
-    "easy": [],
-    "intermediate": [],
+    "beginner": [
+        {"q": "2, 4, 6, 8, ?", "terms": [2, 4, 6, 8], "a": 10, "o": [9, 10, 12, 14], "hint": "Add 2 each time.", "hint_sw": "Ongeza 2 kila mara.", "d": 2, "rule": {"id": "add", "n": 2}},
+        {"q": "5, 10, 15, 20, ?", "terms": [5, 10, 15, 20], "a": 25, "o": [22, 25, 30, 35], "hint": "Add 5 each time.", "hint_sw": "Ongeza 5 kila mara.", "d": 2, "rule": {"id": "add", "n": 5}},
+        {"q": "100, 90, 80, 70, ?", "terms": [100, 90, 80, 70], "a": 60, "o": [50, 55, 60, 65], "hint": "Subtract 10 each time.", "hint_sw": "Punguza 10 kila mara.", "d": 4, "rule": {"id": "sub", "n": 10}},
+        {"q": "2, 5, 8, 11, ?", "terms": [2, 5, 8, 11], "a": 14, "o": [12, 13, 14, 15], "hint": "Add 3 each time.", "hint_sw": "Ongeza 3 kila mara.", "d": 2, "rule": {"id": "add", "n": 3}},
+        {"q": "7, 14, 21, 28, ?", "terms": [7, 14, 21, 28], "a": 35, "o": [32, 35, 36, 42], "hint": "Add 7 each time.", "hint_sw": "Ongeza 7 kila mara.", "d": 3, "rule": {"id": "add", "n": 7}},
+    ],
+    "easy": [
+        {"q": "3, 6, 12, 24, ?", "terms": [3, 6, 12, 24], "a": 48, "o": [36, 42, 48, 54], "hint": "Multiply by 2 each time.", "hint_sw": "Zidisha kwa 2 kila mara.", "d": 6, "rule": {"id": "mul", "n": 2}},
+        {"q": "64, 32, 16, 8, ?", "terms": [64, 32, 16, 8], "a": 4, "o": [2, 4, 6, 8], "hint": "Divide by 2 each time.", "hint_sw": "Gawanya kwa 2 kila mara.", "d": 6, "rule": {"id": "div", "n": 2}},
+    ],
+    "intermediate": [
+        {"q": "1, 1, 2, 3, 5, ?", "terms": [1, 1, 2, 3, 5], "a": 8, "o": [6, 7, 8, 9], "hint": "Add the previous two numbers.", "hint_sw": "Jumlisha namba mbili zilizotangulia.", "d": 9, "rule": {"id": "fibonacci"}},
+        {"q": "1, 4, 9, 16, ?", "terms": [1, 4, 9, 16], "a": 25, "o": [20, 24, 25, 36], "hint": "These are square numbers.", "hint_sw": "Hizi ni namba za mraba.", "d": 10, "rule": {"id": "square"}},
+    ],
     "advanced": [],
-    "expert": [],
+    "expert": [
+        {"q": "2, 3, 5, 8, 12, ?", "terms": [2, 3, 5, 8, 12], "a": 17, "o": [15, 16, 17, 18], "hint": "The added amount increases by 1.", "hint_sw": "Kiasi kinachoongezwa huongezeka kwa 1.", "d": 17, "rule": {"id": "growing_add", "first": 1, "delta": 1}},
+    ],
 }
 
 
