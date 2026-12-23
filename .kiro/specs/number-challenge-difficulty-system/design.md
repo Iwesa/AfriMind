@@ -209,7 +209,14 @@ A problem is only reported, never fixed. Fixing a puzzle is an edit to `BANK` ma
 
 The math validation proves that `a` follows from `terms` and `rule`. It does not prove that `hint` or `hint_sw` describes that rule correctly, because a hint is natural language. Hints are checked separately, and hint results are kept apart from validation results:
 
-1. **Automated lint (`lint_hints(puzzle) -> Array[Dictionary]`).** It returns warnings, not errors, and is a prompt for review, not proof. Each warning has the same five keys as a Validation_Error but its `code` starts with `HINT_`. It reports `HINT_CONTAINS_ANSWER` when `hint` or `hint_sw` contains `a` as a standalone number, and `HINT_MISSING_PARAM` when a rule parameter that a reader needs (`n`, `first`, `delta`, `m`, `x`, `y`) does not appear as a standalone number in the hint. `validate_puzzle` and `validate_bank` never return `HINT_` codes. `lint_hints` never returns validation codes. A hint that is not a non-empty string is a structural `BAD_HINT` validation error, not a lint warning.
+1. **Automated lint (`lint_hints(puzzle) -> Array[Dictionary]`).** It returns warnings, not errors, and is a prompt for review, not proof. Each warning has the same five keys as a Validation_Error but its `code` starts with `HINT_`. It reports `HINT_CONTAINS_ANSWER` when `hint` or `hint_sw` contains `a` as a standalone number, and `HINT_MISSING_PARAM` when a rule parameter that a reader needs (`n`, `first`, `delta`, `m`, `x`, `y`) does not appear as a standalone number in the hint. `validate_puzzle` and `validate_bank` never return `HINT_` codes. `lint_hints` never returns validation codes. A hint that is not a non-empty string is a structural `BAD_HINT` validation error, not a lint warning. `lint_hints` skips a hint value that is not a `String`, is empty, or is whitespace only, without trimming or rewriting the stored value. The approved behavior for each hint value is:
+
+   | Hint value | `validate_puzzle()` | `lint_hints()` |
+   |---|---|---|
+   | Empty string `""` | `BAD_HINT` | No warning |
+   | Whitespace-only string | `BAD_HINT` | No warning |
+   | Non-empty hint missing a required rule parameter | No hint validation error | `HINT_MISSING_PARAM` |
+   | Non-empty hint containing the answer | No hint validation error | `HINT_CONTAINS_ANSWER` |
 2. **Zero warnings in the shipped bank.** The shipped-bank test requires zero lint warnings and has no allow-list. If a correct hint triggers a warning, the author rewords the hint.
 3. **Recorded human review.** Every `hint` and every `hint_sw` is reviewed against its `rule` and `terms` and recorded in `docs/hint-review.md` (created during content authoring, see "Hint review record"). The reviewer checks that the hint (a) describes the same rule as `rule.id` and its parameters, (b) does not state the answer, (c) suits the level, and (d) for `hint_sw`, reads as natural Kiswahili with the same meaning.
 4. **Independent English review.** The person who wrote an English hint cannot be its reviewer. The record names both.

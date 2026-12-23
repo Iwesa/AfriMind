@@ -239,6 +239,21 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416298149
+      },
+      {
+        "executionId": "d44c4419-2b0e-455b-9596-1d3e495bb8f8",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797753400858
+      },
+      {
+        "executionId": "90f0e18e-f1f8-4392-9935-5ff05226863f",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797754676205
+      },
+      {
+        "executionId": "90f0e18e-f1f8-4392-9935-5ff05226863f",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797755468988
       }
     ],
     "5.6 Write property test for scoring": [
@@ -246,6 +261,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416298507
+      },
+      {
+        "executionId": "ec37d297-e3d6-400d-8908-0bad335be2b1",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797755747499
+      },
+      {
+        "executionId": "ec37d297-e3d6-400d-8908-0bad335be2b1",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797756244931
       }
     ],
     "5.7 Write property test for hint language": [
@@ -253,6 +278,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416298779
+      },
+      {
+        "executionId": "674b2bb7-11ba-453c-b940-4f50f4aa7847",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797756404092
+      },
+      {
+        "executionId": "674b2bb7-11ba-453c-b940-4f50f4aa7847",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797757245177
       }
     ],
     "5.8 Write property test for round state reset": [
@@ -260,6 +295,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416299007
+      },
+      {
+        "executionId": "4468c0d8-b108-4e45-a3d8-f196ac5e5eef",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797757362873
+      },
+      {
+        "executionId": "4468c0d8-b108-4e45-a3d8-f196ac5e5eef",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797758249239
       }
     ],
     "5.9 Write property test for result message": [
@@ -267,6 +312,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416299240
+      },
+      {
+        "executionId": "170841c0-3568-41eb-ad44-7229a039114c",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797758353494
+      },
+      {
+        "executionId": "170841c0-3568-41eb-ad44-7229a039114c",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797759162927
       }
     ],
     "5.10 Write property test for rule-check independence": [
@@ -274,6 +329,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416299551
+      },
+      {
+        "executionId": "c1618404-4dc4-4edd-bd2d-007434fc2784",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797759370043
+      },
+      {
+        "executionId": "48c25c67-6696-4724-89ba-8941753ef97d",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797782704587
       }
     ],
     "5.11 Write property test for read-only behavior": [
@@ -281,6 +346,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416299830
+      },
+      {
+        "executionId": "9e5e0e18-d9f7-45f5-86c0-bb0577f4ad3b",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797832005980
+      },
+      {
+        "executionId": "9e5e0e18-d9f7-45f5-86c0-bb0577f4ad3b",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797838095281
       }
     ],
     "5.12 Write property test for lint and validation separation": [
@@ -288,6 +363,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416300050
+      },
+      {
+        "executionId": "529d16c3-7ec4-492f-95ec-f96354bd77e7",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797840815407
+      },
+      {
+        "executionId": "529d16c3-7ec4-492f-95ec-f96354bd77e7",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797843947661
       }
     ],
     "5.13 Write the validator example tests (`test_validator_cases`)": [
@@ -295,6 +380,21 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416300279
+      },
+      {
+        "executionId": "f8877d36-2033-407b-b80f-0afc5d1a9ffc",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797844540075
+      },
+      {
+        "executionId": "52b12cd6-dcda-4c04-ae35-ade106a04cee",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797852538801
+      },
+      {
+        "executionId": "52b12cd6-dcda-4c04-ae35-ade106a04cee",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797856573373
       }
     ],
     "5.14 Write property test for rubric bounds, with add/sub conditions read from `rule.n` and `max_term` and never from `terms.size()`": [
@@ -302,6 +402,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416300512
+      },
+      {
+        "executionId": "65f57d32-3191-44bb-b53a-880411803a39",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797860429078
+      },
+      {
+        "executionId": "65f57d32-3191-44bb-b53a-880411803a39",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797861711419
       }
     ],
     "5.15 Write property test for rubric monotonicity at a constant number of displayed terms": [
@@ -309,6 +419,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416300814
+      },
+      {
+        "executionId": "78fe0a59-3e9b-4034-b87a-e8e3972b8a27",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797861938991
+      },
+      {
+        "executionId": "78fe0a59-3e9b-4034-b87a-e8e3972b8a27",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1797864266447
       }
     ],
     "5.16 Write property test for the effect of the number of displayed terms": [
@@ -316,6 +436,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416301133
+      },
+      {
+        "executionId": "ae25f1a4-2a80-4990-8302-2793229cd629",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798019969500
+      },
+      {
+        "executionId": "ae25f1a4-2a80-4990-8302-2793229cd629",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798021483488
       }
     ],
     "5.17 Write the rubric example tests": [
@@ -323,6 +453,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416301428
+      },
+      {
+        "executionId": "084ad7e7-f732-44d8-be54-109b449d8dc9",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798021897496
+      },
+      {
+        "executionId": "084ad7e7-f732-44d8-be54-109b449d8dc9",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798023225934
       }
     ],
     "6.1 Add the ten existing puzzles at the levels the rubric gives, with `terms`, `d` and `rule`, and `q` built by `format_question(terms)`": [
@@ -616,6 +756,13 @@
         "executionId": "9eb01b2c-a09e-452c-87e6-3f96260b15e8",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797417727618
+      }
+    ],
+    "5. Create the test runner and automated tests": [
+      {
+        "executionId": "084ad7e7-f732-44d8-be54-109b449d8dc9",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798023226276
       }
     ]
   }

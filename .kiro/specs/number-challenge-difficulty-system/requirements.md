@@ -216,7 +216,7 @@ This is a planning milestone. The spec documents define the work, and no game sc
 
 #### Acceptance Criteria
 
-1. THE `lint_hints` function SHALL return hint lint warnings with codes `HINT_CONTAINS_ANSWER` (a hint contains `a` as a standalone number) and `HINT_MISSING_PARAM` (a hint omits a rule parameter that a reader needs), and SHALL NOT return Validation_Errors.
+1. THE `lint_hints` function SHALL return hint lint warnings with codes `HINT_CONTAINS_ANSWER` (a hint contains `a` as a standalone number) and `HINT_MISSING_PARAM` (a hint omits a rule parameter that a reader needs), and SHALL NOT return Validation_Errors. THE `lint_hints` function SHALL return no warning for a hint value that is not a `String`, is empty, or is whitespace only, because `validate_puzzle` reports that value as `BAD_HINT`.
 2. THE shipped Puzzle_Bank SHALL produce zero hint lint warnings, with no allow-list of exceptions.
 3. THE AfriMind SHALL record a human review of every `hint` and every `hint_sw` in `docs/hint-review.md` against the Puzzle's `terms` and `rule`, checking that the hint describes the same rule and parameters, does not state the answer, and suits the Difficulty_Level.
 4. THE review of each English `hint` SHALL be done by a person other than the person who wrote it, and the record SHALL name both persons.

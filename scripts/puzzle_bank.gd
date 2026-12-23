@@ -472,14 +472,15 @@ static func _text_has_number(text: String, value: int) -> bool:
 
 ## Hint warnings for one puzzle (codes HINT_*). [] means no warnings.
 ## Tolerant and read-only: checks it cannot do (missing or wrong-typed `a`, `rule`, parameters
-## or hint) are skipped, and a hint that is not a non-empty String is left to validate_puzzle.
+## or hint) are skipped, and a hint that is not a String, is empty or is whitespace only is
+## left to validate_puzzle (BAD_HINT). The stored hint is never trimmed or rewritten.
 static func lint_hints(puzzle: Dictionary) -> Array[Dictionary]:
     var warnings: Array[Dictionary] = []
     var answer: Variant = puzzle.get("a")
     var rule: Variant = puzzle.get("rule")
     for field in ["hint", "hint_sw"]:
         var text: Variant = puzzle.get(field)
-        if typeof(text) != TYPE_STRING or text == "":
+        if typeof(text) != TYPE_STRING or (text as String).strip_edges().is_empty():
             continue
         if typeof(answer) == TYPE_INT and _text_has_number(text, answer):
             warnings.append(_make_puzzle_error(WARN_HINT_CONTAINS_ANSWER, "", field, "The %s contains the answer %d." % [field, answer]))
