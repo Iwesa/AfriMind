@@ -497,6 +497,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416301915
+      },
+      {
+        "executionId": "46cb7e7d-b29e-4805-a173-8adecc8821b4",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798031767741
+      },
+      {
+        "executionId": "46cb7e7d-b29e-4805-a173-8adecc8821b4",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798032563271
       }
     ],
     "6.3 Write 13 new Intermediate puzzles": [
@@ -504,6 +514,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416302327
+      },
+      {
+        "executionId": "dfb000d1-82cf-4e46-b840-f715d2bac7f8",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798032739071
+      },
+      {
+        "executionId": "dfb000d1-82cf-4e46-b840-f715d2bac7f8",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798033551450
       }
     ],
     "6.4 Write 15 new Advanced and 14 new Expert puzzles using only the rule ids in the rule table": [
@@ -511,6 +531,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416302579
+      },
+      {
+        "executionId": "baf6385d-48e7-42bb-99c6-330267a9e24a",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798033910727
+      },
+      {
+        "executionId": "baf6385d-48e7-42bb-99c6-330267a9e24a",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798035008664
       }
     ],
     "6.5 Validate, calibrate and prepare the difficulty review for the complete bank": [
@@ -518,6 +548,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416302807
+      },
+      {
+        "executionId": "b503bbdc-e0c2-4200-adaa-48e47694a4e9",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798035251887
+      },
+      {
+        "executionId": "b503bbdc-e0c2-4200-adaa-48e47694a4e9",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798036533281
       }
     ],
     "6.6 Add the shipped-bank example tests to `tests/run_tests.gd` and run them": [
@@ -553,6 +593,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416304050
+      },
+      {
+        "executionId": "84cd0b42-5205-47dc-9e93-0db8d88c4e23",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798025300691
+      },
+      {
+        "executionId": "84cd0b42-5205-47dc-9e93-0db8d88c4e23",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798026193203
       }
     ],
     "8.2 Add the localization parity example test (every `en` key exists in `sw` and the reverse, and each level has name and description keys)": [
@@ -560,6 +610,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416304246
+      },
+      {
+        "executionId": "c1d96786-8339-4250-abc4-6f2a9765d249",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798026430087
+      },
+      {
+        "executionId": "c1d96786-8339-4250-abc4-6f2a9765d249",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798027760995
       }
     ],
     "8.3 Write property test for missing-key fallback": [
@@ -567,6 +627,26 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416304453
+      },
+      {
+        "executionId": "7f165d3c-0dab-4d37-9d31-329d4e0bdd22",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798028104891
+      },
+      {
+        "executionId": "7f165d3c-0dab-4d37-9d31-329d4e0bdd22",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798029115398
+      },
+      {
+        "executionId": "64035f58-6163-4bb6-87a0-d94f1d7d427e",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798030493990
+      },
+      {
+        "executionId": "64035f58-6163-4bb6-87a0-d94f1d7d427e",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798031562772
       }
     ],
     "9.1 Add `_build_level_screen()` and `_show_level_screen()` to `main.gd`": [
@@ -763,6 +843,147 @@
         "executionId": "084ad7e7-f732-44d8-be54-109b449d8dc9",
         "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
         "timestamp": 1798023226276
+      }
+    ],
+    "8. Add localization keys": [
+      {
+        "executionId": "7f165d3c-0dab-4d37-9d31-329d4e0bdd22",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798029116139
+      }
+    ],
+    "6.9 v2 revision, step 1: revise `requirements.md` and `design.md` to adopt rubric v2 and the content-quality rules, and record the v1 baseline": [
+      {
+        "executionId": "a3e5cc13-2f69-4f3c-a94d-4eb1412ac4d4",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798094555055
+      },
+      {
+        "executionId": "a3e5cc13-2f69-4f3c-a94d-4eb1412ac4d4",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798097638517
+      }
+    ],
+    "6.10 v2 revision, step 2: fix validator error reporting and hint lint, with regression tests": [
+      {
+        "executionId": "a3e5cc13-2f69-4f3c-a94d-4eb1412ac4d4",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798097643125
+      },
+      {
+        "executionId": "a3e5cc13-2f69-4f3c-a94d-4eb1412ac4d4",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798100224450
+      }
+    ],
+    "6.11 v2 revision, step 3: implement rubric v2, minimum term counts and near-duplicate detection, recalculate and rebalance the bank to exactly 15 per level": [
+      {
+        "executionId": "a3e5cc13-2f69-4f3c-a94d-4eb1412ac4d4",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798100225439
+      },
+      {
+        "executionId": "ec243313-4213-4510-a930-a93abab228aa",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798110102190
+      },
+      {
+        "executionId": "8c052c10-509f-464b-aa3a-a9f49841d3f3",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798117874865
+      },
+      {
+        "executionId": "87b2fb90-d17d-4351-930d-848d3a28a271",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798124300836
+      },
+      {
+        "executionId": "87b2fb90-d17d-4351-930d-848d3a28a271",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798125337073
+      }
+    ],
+    "6.12 v2 revision, step 4: rebuild the answer options of all 75 puzzles and add option-quality tests": [
+      {
+        "executionId": "87b2fb90-d17d-4351-930d-848d3a28a271",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798125355813
+      },
+      {
+        "executionId": "2ffc4610-2d91-4a19-a1f4-da9b695f598c",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798268850019
+      },
+      {
+        "executionId": "2ffc4610-2d91-4a19-a1f4-da9b695f598c",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798269826558
+      }
+    ],
+    "6.13 v2 revision, step 5: correct the level descriptions, stale comments and spec mismatches": [
+      {
+        "executionId": "2ffc4610-2d91-4a19-a1f4-da9b695f598c",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798269827555
+      },
+      {
+        "executionId": "2ffc4610-2d91-4a19-a1f4-da9b695f598c",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798270889380
+      }
+    ],
+    "6.14 v2 revision, step 6: rebuild the review records, run calibration and write the v2 evidence report": [
+      {
+        "executionId": "2ffc4610-2d91-4a19-a1f4-da9b695f598c",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798270889926
+      },
+      {
+        "executionId": "2ffc4610-2d91-4a19-a1f4-da9b695f598c",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798271861100
+      }
+    ],
+    "6.15 v2 revision, step 7: documentation and bookkeeping corrections (records only)": [
+      {
+        "executionId": "894024cd-f4ed-4d0f-9c32-f827afe63ad1",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798288165516
+      },
+      {
+        "executionId": "88db9fb8-dabe-4884-8253-698a25222a83",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798289121525
+      },
+      {
+        "executionId": "27cb26ce-4eba-4d6d-87d2-3f58dbd3d33f",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798292093053
+      },
+      {
+        "executionId": "89818c04-afb1-4722-97c4-692d143b171e",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798294218416
+      },
+      {
+        "executionId": "16843fdc-c94c-426e-92ad-b3b710469aea",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798349842157
+      },
+      {
+        "executionId": "16843fdc-c94c-426e-92ad-b3b710469aea",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798350823052
+      },
+      {
+        "executionId": "67e456c0-1343-4b3c-b732-bae2d5fd9cd1",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798351309639
+      },
+      {
+        "executionId": "67e456c0-1343-4b3c-b732-bae2d5fd9cd1",
+        "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
+        "timestamp": 1798351807204
       }
     ]
   }

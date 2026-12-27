@@ -109,19 +109,19 @@ Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rub
   - [x] 6.1 Add the ten existing puzzles at the levels the rubric gives, with `terms`, `d` and `rule`, and `q` built by `format_question(terms)`
     - Provisional result: Beginner 5, Easy 2, Intermediate 2, Advanced 0, Expert 1. Record any change from the table in `design.md` in the Notes.
     - _Requirements: 2.5, 2.7, 2.8, 3.1_
-  - [ ] 6.2 Write 10 new Beginner and 13 new Easy puzzles with both hints, `terms`, `d` (from `rubric_rating`) and `rule`
+  - [x] 6.2 Write 10 new Beginner and 13 new Easy puzzles with both hints, `terms`, `d` (from `rubric_rating`) and `rule`
     - Write both `hint` and `hint_sw` for each puzzle here, and keep a note of who wrote each one, for the hint review record in task 6.7.
     - _Requirements: 2.1, 2.5, 2.8, 3.1, 3.7_
-  - [ ] 6.3 Write 13 new Intermediate puzzles
+  - [x] 6.3 Write 13 new Intermediate puzzles
     - Write both `hint` and `hint_sw` for each puzzle here, and keep a note of who wrote each one, for the hint review record in task 6.7.
     - _Requirements: 2.1, 2.5, 2.8, 3.1, 3.7_
-  - [ ] 6.4 Write 15 new Advanced and 14 new Expert puzzles using only the rule ids in the rule table
+  - [x] 6.4 Write 15 new Advanced and 14 new Expert puzzles using only the rule ids in the rule table
     - Write both `hint` and `hint_sw` for each puzzle here, and keep a note of who wrote each one, for the hint review record in task 6.7.
     - Advanced uses `cube`, `mul_add` with `m` of 2 and a small `n`, and `alt_add` with small `x` and `y`. Expert uses `growing_add` with varied `first` and `delta`, and more challenging `mul_add` (`m` of 3 or more, or `n` of 10 or more) and `alt_add` (`x` or `y` of 10 or more) puzzles.
     - Do not invent a combined rule identifier. A combined rule may be introduced only after it has a precise mathematical definition in the rule table, independent support in `compute_next_term` and `check_terms_follow_rule`, validator and property tests, a rubric tier and a hint pattern, and only with your approval.
     - If these families cannot give 14 distinct, valid, reviewable Expert puzzles, stop and report the shortfall for approval. Do not fill the gap with unvalidated puzzles.
     - _Requirements: 2.1, 2.5, 2.8, 2.9, 3.1, 3.5, 3.7_
-  - [ ] 6.5 Validate, calibrate and prepare the difficulty review for the complete bank
+  - [x] 6.5 Validate, calibrate and prepare the difficulty review for the complete bank
     - Blocked until all of 6.1, 6.2 (Beginner and Easy), 6.3 (Intermediate) and 6.4 (Advanced and Expert) are complete, so that all five levels have their puzzles. Work through these steps in order and do not skip one:
     - **Step 1, validate the complete bank.** Run `validate_bank()` on the whole 75-puzzle bank. It must return no errors, with 15 puzzles in each level. If it returns errors, fix the puzzle data (a person edits `BANK`, the validator never repairs) and rerun. Do not calibrate invalid or incomplete puzzle data.
     - **Step 2, calculate the ratings.** Calculate `rubric_rating(terms, rule)` for every puzzle with the provisional rubric constants in `design.md`. Make each stored `d` equal that value (set it where it differs), and rerun step 1.
@@ -134,6 +134,7 @@ Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rub
     - _Requirements: 2.1, 2.5, 2.7, 2.8, 2.10, 2.11, 2.12, 14.1, 14.7_
   - [ ] 6.6 Add the shipped-bank example tests to `tests/run_tests.gd` and run them
     - Blocked until task 6.5 has completed successfully, that is steps 1 to 7 are done and the calibration checks pass on the final rubric constants. If 6.5 stopped with a report, this task does not start.
+    - Amended 24 December 2026: also blocked until the v2 revision (6.9 to 6.14) is complete. The tests assert against the v2 rubric and bank, not the v1 values recorded in 6.5.
     - Required, not optional. The tests assert against the final calibrated ratings and constants left by task 6.5, not against the provisional values in `design.md` if they were adjusted. `validate_bank()` returns no errors. There are 75 puzzles, 15 per level. `rubric_rating(terms, rule)` equals `d` for every puzzle. The bank checks (bounds, distribution, progression) from 6.5 step 3 are part of the normal required run, and so is the round-order check, which calls the real `RoundBuilder.build_round` and reads its output without sorting it. `lint_hints` returns no warnings for any puzzle, with no allow-list. The ten existing puzzles appear in the levels the final rubric gives.
     - Run the test runner and report the observed result. If constants were adjusted in 6.5, also confirm the worked examples and tier-order tests use the final constants.
     - _Requirements: 2.1, 2.7, 2.8, 2.10, 3.1, 3.2, 3.3, 3.5, 3.6, 3.8, 3.9, 13.2, 14.1, 14.6_
@@ -141,24 +142,62 @@ Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rub
     - Blocked until hint authoring is complete, that is the `hint` and `hint_sw` of all 75 puzzles are written in tasks 6.1 to 6.4, and task 6.6 has passed with zero lint warnings, so the hint text is final. If a hint is edited later, its row is reset to `not_reviewed`.
     - Create the approved hint wording pattern per rule id (English and Kiswahili) and one row for each puzzle and language (150 rows). Row fields: `id` (`<level>-<index>-<lang>`), `level`, `index`, `puzzle_terms`, `rule`, `language`, `field`, `hint_text` (copied exactly from `BANK`), `author`, `reviewer`, `reviewer_type`, `review_status`, `review_date`, `comments`.
     - This task creates records only. Every row is `not_reviewed`, every `reviewer` is `not assigned`, and `review_date` and `comments` are empty. Record each hint's author as the person who wrote it, and for the ten pre-existing hints record `pre-existing project text`. The task must not enter a reviewer name, a `passed` or `changes_requested` status, or any other statement that a human review has happened. Reviews happen in tasks 15.1 and 15.3.
+    - Amended 24 December 2026: task 6.14 creates `docs/hint-review.md` from the v2 bank. This task stays open and, after 6.6 passes, verifies that every row matches its schema and `BANK` and that no review is recorded.
     - _Requirements: 3.14, 13.3, 13.4, 13.6, 13.8_
   - [ ] 6.8 Add release-mode checks to `tests/run_tests.gd` (`-- --release`) that read `docs/hint-review.md` and `docs/difficulty-review.md`
     - Blocked until 6.5 and 6.7 are complete, because both records must exist.
     - Fail unless there are 150 hint rows, every `hint_text` matches `BANK`, every hint row is `passed`, English reviewers differ from authors, no reviewer is `not assigned`, and the difficulty record has at least 5 rows per level (including the lowest and highest `d`) with every row `reviewed` and reviewer different from author. A normal run reports these as skipped. Test the checks against a prepared fake record, and against the real blank records, which must fail.
     - _Requirements: 13.7, 13.8, 14.3, 14.4_
+  - [x] 6.9 v2 revision, step 1: revise `requirements.md` and `design.md` to adopt rubric v2 and the content-quality rules, and record the v1 baseline
+    - Controlled revision approved by the user on 24 December 2026, based on the analytical report "Puzzle Difficulty Calibration - Google Gemini.pdf". The report is advice, not authority. This is the documented spec revision that "Rubric change control" requires before any constant changes. Task 6.5 stays completed as the v1 record.
+    - Documentation only, no code change. Define a complete, mutually exclusive and exhaustive v2 tier mapping, the three v2 modifiers (messy parameter, large answer, non-round answer; the Length modifier is removed), parameter meanings and boundaries, how `compute_next_term` is used in rating, and the rule that `a`, `q`, `o` and hints are never read. Resolve the cases the report leaves open: round add/sub steps above 50, non-canonical fibonacci and square, cubes with other starts, `growing_add` outside the canonical cases, `alt_add` with both or one parameter of 10 or more, and the `mul_add` boundaries of `m` and `n`.
+    - Also specify: minimum 5 displayed terms for `alt_add`, `growing_add` and `mul_add`; near-duplicate detection (signatures, comparison logic, false-positive limits); exactly 15 puzzles per shipped level; the validator error-reporting fixes; the revised hint-lint policy (parameter equal to answer, negative answers, family-level nudges for Advanced and Expert that cannot be bypassed); option rules (answer position balance, no displayed term as a distractor, no last-digit or extreme giveaways); revised Properties 13 to 15 and the rubric worked examples (including the `[3, 6, 12, 24]` example `d` fix); and the recalibration and review-reset procedure.
+    - Check the new rules for unreachable values, overlapping or missing tiers and monotonicity failures before finishing, and state how Property 14 is scoped. Record the v1 baseline: hashes, full suite, `-- --calibrate`, `--headless --quit`.
+    - _Requirements: 2.7, 2.8, 2.10, 2.11, 2.12, 3.1, 3.6, 13.1, 14.1_
+  - [x] 6.10 v2 revision, step 2: fix validator error reporting and hint lint, with regression tests
+    - Blocked until 6.9 is complete.
+    - `validate_puzzle` reports malformed `terms` even when `rule` is missing or not a Dictionary, and reports all independently detectable shape errors when both are malformed, with structured errors and no engine errors. `validate_bank` enforces exactly 15 puzzles per level for the shipped bank, while test fixtures can still exercise incomplete banks through the public API.
+    - Implement the hint-lint policy from 6.9: a parameter equal to the answer does not make a valid hint impossible; negative answers are matched correctly; Advanced and Expert may use the approved family-level nudges; empty, irrelevant and answer-revealing hints still warn. `HINT_MISSING_PARAM` is not disabled globally.
+    - Add regression tests for each defect and policy case. The shipped bank must stay valid with zero warnings. Preserve all other tests.
+    - _Requirements: 3.1, 3.2, 3.3, 3.14, 3.16, 13.1_
+  - [x] 6.11 v2 revision, step 3: implement rubric v2, minimum term counts and near-duplicate detection, recalculate and rebalance the bank to exactly 15 per level
+    - Blocked until 6.10 is complete.
+    - Follow "Rubric change control" as revised in 6.9: record the v1 `validate_bank()` result, change the rubric once, do not run `validate_bank()` or the agreement test until all 75 ratings are recalculated with `rubric_rating`, then list every out-of-band puzzle. Never assign `d` by hand.
+    - Reclassify, remove and replace puzzles to restore exactly 15 per level, starting from the report's plan (removals `beginner-08`, `easy-03`, `intermediate-12`, `intermediate-06`, `advanced-13`, `advanced-04`, `advanced-06`, and the seven proposed 5-term Expert candidates), verifying every move, candidate, answer and rating independently. Replace anything that fails.
+    - Apply the hint fixes the report identified (`expert-00`, `advanced-02` Kiswahili, `beginner-12` and `easy-09` Kiswahili, `advanced-04`, `advanced-08`, `expert-08` and `expert-04` phrasing) where the puzzle is kept.
+    - Revise Properties 13 to 15, the rubric example and tier-order tests, and add tests for the v2 tiers and modifiers, minimum term counts and the near-duplicate regression cases (no false positives in the shipped bank). Do not weaken unrelated tests.
+    - _Requirements: 2.1, 2.5, 2.8, 2.10, 2.11, 2.12, 3.1, 3.6, 3.7_
+  - [x] 6.12 v2 revision, step 4: rebuild the answer options of all 75 puzzles and add option-quality tests
+    - Blocked until 6.11 is complete.
+    - Four distinct integers per puzzle with `a` exactly once, correct-answer index spread over 0 to 3 with every index used and no middle bias, no displayed term as an option, no extreme or last-digit giveaway, and plausible learner mistakes. Fix the report's examples (`beginner-07`, `easy-01`, `easy-14`, the Advanced `mul_add` puzzles, `expert-09`). Report the answer index of every puzzle and the distribution. Flag remaining concerns for human review.
+    - _Requirements: 3.1, 3.3, 3.11_
+  - [x] 6.13 v2 revision, step 5: correct the level descriptions, stale comments and spec mismatches
+    - Blocked until 6.11 is complete.
+    - Update `level_desc_easy`, `level_desc_intermediate` and `level_desc_advanced` in English and Kiswahili in `scripts/main.gd` to match the v2 bank, keeping the user's own Kiswahili review edits, and update the design key table and the localization parity test literals to match. Mark the changed Kiswahili strings pending native-speaker review. Update stale headers and comments in `scripts/puzzle_bank.gd`, and fix any remaining mismatch between `design.md` and the code.
+    - _Requirements: 1.5, 7.1, 7.6, 10.4_
+  - [x] 6.14 v2 revision, step 6: rebuild the review records, run calibration and write the v2 evidence report
+    - Blocked until 6.12 and 6.13 are complete.
+    - Rebuild `docs/difficulty-review.md`: 25 rows, 5 per level, lowest and highest `d` per level, all ten rule ids, an explicit reproducible selection order and tie-break, `answer` and `alt_interpretations` columns, space for reviewer, solving time, wrong attempts, verdict, comments and date, every row `not_reviewed` with reviewer `not assigned`, and a plan for three to five reviewers of different mathematics confidence.
+    - Create `docs/hint-review.md` with the 150 rows and fields defined in task 6.7, every row `not_reviewed` and reviewer `not assigned`. Task 6.7 stays open and verifies this record against `BANK` after 6.6.
+    - Run `-- --calibrate` (real `RoundBuilder.build_round` output, at least 200 seeds per level, unsorted), the full suite and the load check. Write `tests/logs/task-6.5-revision-v2-evidence.md` with every move, removal, replacement, changed answer and option index, before-and-after distributions, final hashes and the human work still outstanding. No review is claimed.
+    - _Requirements: 2.7, 13.3, 13.6, 14.1, 14.2, 14.7_
+  - [x] 6.15 v2 revision, step 7: documentation and bookkeeping corrections (records only)
+    - Blocked until 6.14 is complete. No change to `BANK`, ratings, options, rubric, validators, lint, hints, `main.gd`, `round_builder.gd` or `project.godot`.
+    - Make the difficulty-review `alt_interpretations` field unambiguous (preparer's analysis only, `none identified by preparer` where nothing was found, no invented patterns, no reviewer content). Re-verify the 25-row sample and the 150 hint-review rows against the final bank. Verify Requirement 2.7, the Fibonacci `(0, 1)` classification across spec and code, and record the pending Kiswahili `how_body` and `round_unavailable` texts and the three-to-five reviewer requirement as open items. Check `tasks.md` and `tasks.meta.json` for consistency and correct any bookkeeping error. Add a priority distractor review list to the evidence.
+    - _Requirements: 2.7, 13.3, 14.1, 14.2, 14.7_
 
 - [ ] 7. Validation gate 2: bank validation, rubric and lint
   - Run the test runner and report passes and failures as observed. Gate 2 passes only when `validate_bank()` has no errors for 75 puzzles, `rubric_rating` equals `d`, the rating bounds, monotonicity and progression tests pass, `lint_hints` has zero warnings, and the validation, read-only and separation tests pass.
   - Do not wire rounds into gameplay (task 10), and do not start any later UI task, while this gate is open. If the test runner could not be run, report "not run" and the gate stays open.
   - _Requirements: 14.1, 14.6, 14.7_
 
-- [ ] 8. Add localization keys
-  - [ ] 8.1 Add the new keys to both the `en` and `sw` dictionaries in `_tr()` in `scripts/main.gd`, including `how_title`, `how_body`, `about_title` and `about_body`
+- [x] 8. Add localization keys
+  - [x] 8.1 Add the new keys to both the `en` and `sw` dictionaries in `_tr()` in `scripts/main.gd`, including `how_title`, `how_body`, `about_title` and `about_body`
     - Use the keys and text in `design.md`. Mark the Kiswahili text as pending native-speaker review.
     - _Requirements: 1.5, 7.1, 7.6, 10.4_
-  - [ ] 8.2 Add the localization parity example test (every `en` key exists in `sw` and the reverse, and each level has name and description keys)
+  - [x] 8.2 Add the localization parity example test (every `en` key exists in `sw` and the reverse, and each level has name and description keys)
     - _Requirements: 1.5, 7.1_
-  - [ ] 8.3 Write property test for missing-key fallback
+  - [x] 8.3 Write property test for missing-key fallback
     - **Property 9: Missing localization key falls back to the key**
     - **Validates: Requirements 7.5**
 
@@ -228,7 +267,7 @@ Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rub
   - [ ] 15.1 Gate 4a, independent English hint review. A person other than each hint's author reviews every `hint` against its `rule` and `terms` and records the result in `docs/hint-review.md` (75 `en` rows)
     - Each row records author, reviewer, `reviewer_type` `independent_english`, `review_status`, date and comments. The reviewer must differ from the author.
     - _Requirements: 13.3, 13.4, 13.6, 13.8, 14.3_
-  - [ ] 15.2 Gate 4b, representative difficulty review. A reviewer who did not write each sampled puzzle judges at least 5 puzzles per level (at least 25 in total, including the lowest-rated and highest-rated of each level and every rule id in use) as `too_easy`, `appropriate` or `too_hard`, and comments on the order within the level. Results go in `docs/difficulty-review.md`
+  - [ ] 15.2 Gate 4b, representative difficulty review. Three to five independent reviewers of different mathematics confidence, none of whom wrote the puzzle they judge, each judge the same sample of at least 5 puzzles per level (at least 25 in total, including the lowest-rated and highest-rated of each level and every rule id in use) as `too_easy`, `appropriate` or `too_hard`, and comment on the order within the level. Fewer than three reviewers needs the user's explicit approval (requirement 2.22). Results go in `docs/difficulty-review.md`
     - If more than 20 percent of a level's sample is judged misplaced, stop, report the evidence (level, puzzles, verdicts and counts) and request explicit approval. Do not change any rubric constant in this task, and do not recompute ratings. The constants are frozen after task 6.5 and change only under "Rubric change control" in `design.md`. Record the review result and the decision per level.
     - _Requirements: 2.11, 2.12, 14.3_
   - [ ] 15.3 Gate 5, native-speaker Kiswahili review. A native Kiswahili speaker reviews all new Kiswahili text: level names (especially "Ya Juu" and "Mtaalamu"), all five level descriptions, `choose_level`, `change_level`, `round_unavailable`, How to Play and About text, and every `hint_sw` (75 `sw` rows in `docs/hint-review.md`)
@@ -283,6 +322,7 @@ Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rub
 - Task 8 before 9, 10 and 12. Task 9 before 10. Task 3 is independent. Task 11 follows task 10.
 - Task 13 (gate 3) follows 7 to 12. Task 14 starts only after task 13 passes. Task 15 starts only after task 13 passes, and needs the final text from tasks 6, 8 and 12 and the records from 6.7 and 6.8.
 - Within task 15: 15.1, 15.2 and 15.3 can run in parallel with different people. 15.4 follows them. If 15.4 changes any content, the affected reviews in 15.1 to 15.3 are repeated for the reset rows only, and 15.4 is then confirmed again. 15.5 follows 15.4 and cannot pass while any row is `not_reviewed`.
+- The v2 revision (6.9 to 6.15) follows 6.5 and runs in order: 6.9, 6.10, 6.11, then 6.12 and 6.13, then 6.14, then 6.15. Tasks 6.6, 6.7 and 6.8 need all of 6.9 to 6.15 to be complete, and gate 2 (task 7) needs 6.6.
 
 ### Gates
 
@@ -301,11 +341,11 @@ No gate task is optional, and no implementation or release task can pass a gate 
 
 - Rubric constants: proposed in `design.md`, confirmed in task 6.5 with at most one documented adjustment for the whole bank, and frozen when task 6.5 completes. Tasks 15.2 and 15.4 must not change them. If a review shows a need, work stops for explicit approval and a revised Spec and recalibration procedure ("Rubric change control" in `design.md`).
 - Expert supply: whether `growing_add` with varied parameters and challenging `mul_add` and `alt_add` give 14 distinct, valid, reviewable Expert puzzles. A shortfall is reported for approval. No combined rule is invented.
-- `docs/difficulty-review.md` as the location of the difficulty review record, to be confirmed.
+- The difficulty review record is `docs/difficulty-review.md`. The file exists (created in task 6.5, rebuilt in task 6.14 for the v2 bank and extended in task 6.15), and its location is confirmed.
 - Dialog fit at 420x220 in both languages, known only after testing. Any problem is reported with the exact dialog, language and text, and no dimension changes without approval.
 - Reviewers: the independent English hint reviewer, the difficulty reviewer and the Kiswahili native speaker are not assigned, and no review has taken place.
 
-### Task 3 record (instruction label)
+### Instruction-label record (task 3)
 
 **Task 3.1, observation (Godot 4.8 headless, temporary probe script outside the project, deleted afterwards; `main.gd` unchanged):**
 
@@ -356,8 +396,15 @@ No gate task is optional, and no implementation or release task can pass a gate 
 - Difficulty review date and result: not done.
 - Kiswahili review date and result: not done.
 - Requested changes: none recorded.
-- `docs/hint-review.md` status: not created.
-- `docs/difficulty-review.md` status: not created.
+- `docs/hint-review.md` status: created in task 6.14 (150 rows, all `not_reviewed`, reviewer `not assigned`). No review has taken place.
+- `docs/difficulty-review.md` status: created in task 6.14 (25 sample rows, all `not_reviewed`, reviewer `not assigned`). No review has taken place.
+
+### v2 revision record (tasks 6.9 to 6.15)
+
+- Task 6.5 is the historical v1 calibration task. Its checkbox stays complete, and its evidence file `tests/logs/task-6.5-evidence.md` (last written 23 December 2026) describes rubric v1 and was not changed. The v2 revision is recorded separately in tasks 6.9 to 6.15 and in `tests/logs/task-6.5-revision-v2-evidence.md`.
+- Tasks 5.14 to 5.17 keep their historical completion. Their evidence files `tests/logs/task-5.14-evidence.md` to `task-5.17-evidence.md` are v1 evidence (they describe the v1 rubric, including the Length modifier). The rubric tests were rewritten for v2 in task 6.11, and the v2 results are in `tests/logs/task-6.5-revision-v2-evidence.md`.
+- Gate 4b cannot pass with fewer than three reviewers without the user's explicit approval (requirement 2.22). Task 15.2 is to be run with three to five reviewers of different mathematics confidence as planned in `docs/difficulty-review.md`. Task 15.2 states the same count.
+- Tasks 6.6, 6.7, 6.8, 7 (gate 2) and 9 to 15 are not started. No gate is claimed as passed.
 
 ## Task Dependency Graph
 
@@ -374,18 +421,24 @@ No gate task is optional, and no implementation or release task can pass a gate 
     { "id": 7, "tasks": ["6.3", "9.2"] },
     { "id": 8, "tasks": ["6.4", "9.3"] },
     { "id": 9, "tasks": ["6.5"] },
-    { "id": 10, "tasks": ["6.6"] },
-    { "id": 11, "tasks": ["6.7", "7"] },
-    { "id": 12, "tasks": ["6.8", "10.1"] },
-    { "id": 13, "tasks": ["10.2"] },
-    { "id": 14, "tasks": ["10.3", "10.4"] },
-    { "id": 15, "tasks": ["11.1", "12.1"] },
-    { "id": 16, "tasks": ["11.2", "12.2"] },
-    { "id": 17, "tasks": ["13.1", "13.2"] },
-    { "id": 18, "tasks": ["13.3", "13.4", "13.5"] },
-    { "id": 19, "tasks": ["14.1", "14.2", "14.3", "15.1", "15.2", "15.3"] },
-    { "id": 20, "tasks": ["15.4"] },
-    { "id": 21, "tasks": ["15.5"] }
+    { "id": 10, "tasks": ["6.9"] },
+    { "id": 11, "tasks": ["6.10"] },
+    { "id": 12, "tasks": ["6.11"] },
+    { "id": 13, "tasks": ["6.12", "6.13"] },
+    { "id": 14, "tasks": ["6.14"] },
+    { "id": 15, "tasks": ["6.15"] },
+    { "id": 16, "tasks": ["6.6"] },
+    { "id": 17, "tasks": ["6.7", "7"] },
+    { "id": 18, "tasks": ["6.8", "10.1"] },
+    { "id": 19, "tasks": ["10.2"] },
+    { "id": 20, "tasks": ["10.3", "10.4"] },
+    { "id": 21, "tasks": ["11.1", "12.1"] },
+    { "id": 22, "tasks": ["11.2", "12.2"] },
+    { "id": 23, "tasks": ["13.1", "13.2"] },
+    { "id": 24, "tasks": ["13.3", "13.4", "13.5"] },
+    { "id": 25, "tasks": ["14.1", "14.2", "14.3", "15.1", "15.2", "15.3"] },
+    { "id": 26, "tasks": ["15.4"] },
+    { "id": 27, "tasks": ["15.5"] }
   ]
 }
 ```

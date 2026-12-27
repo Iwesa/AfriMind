@@ -2,6 +2,7 @@ extends SceneTree
 ## Test runner for AfriMind.
 ## Run: godot --path . --headless --script res://tests/run_tests.gd
 ## Release mode (review-record checks): append `-- --release`.
+## Calibration mode (bank and round calibration report): append `-- --calibrate`.
 
 const PuzzleBank = preload("res://scripts/puzzle_bank.gd")
 const RoundBuilder = preload("res://scripts/round_builder.gd")
@@ -11,6 +12,7 @@ const ITERATIONS: int = 100
 
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var release_mode: bool = false
+var calibrate_mode: bool = false
 var passed: int = 0
 var failed: int = 0
 var skipped: int = 0
@@ -18,10 +20,14 @@ var skipped: int = 0
 
 func _init() -> void:
     release_mode = "--release" in OS.get_cmdline_user_args()
+    calibrate_mode = "--calibrate" in OS.get_cmdline_user_args()
     rng.seed = TEST_SEED
-    print("AfriMind tests. seed=%d iterations=%d release=%s" % [TEST_SEED, ITERATIONS, str(release_mode)])
-    _run_all_tests()
-    _run_release_checks()
+    if calibrate_mode:
+        _run_calibration()
+    else:
+        print("AfriMind tests. seed=%d iterations=%d release=%s" % [TEST_SEED, ITERATIONS, str(release_mode)])
+        _run_all_tests()
+        _run_release_checks()
     print("Summary: passed %d, failed %d, skipped %d" % [passed, failed, skipped])
     quit(1 if failed > 0 else 0)
 
@@ -83,6 +89,16 @@ func _run_all_tests() -> void:
     test_property_14_rubric_monotonicity()
     test_property_15_displayed_terms()
     test_rubric_examples()
+    test_rubric_v2_boundaries()
+    test_rubric_reads_only_terms_and_rule()
+    test_v2_too_few_terms()
+    test_v2_near_duplicates()
+    test_v2_shipped_bank_rubric()
+    test_localization_parity_examples()
+    test_property_9_missing_key_fallback()
+    test_v2_validator_fixes()
+    test_v2_hint_lint_policy()
+    test_v2_option_quality()
     # --- End of test registration list. ---
 
 
@@ -393,6 +409,11 @@ func _p3_pick_param(minimum: int, gen: RandomNumberGenerator) -> int:
     return gen.randi_range(minimum, 12)
 
 
+## Fewest displayed terms of a valid puzzle for a rule id (v2, requirement 3.17): 5 for alt_add, growing_add and mul_add, else MIN_TERMS.
+func _min_displayed_terms(rule_id: String) -> int:
+    return 5 if rule_id == "alt_add" or rule_id == "growing_add" or rule_id == "mul_add" else PuzzleBank.MIN_TERMS
+
+
 ## Builds {"rule", "terms", "a"} or {} when a value would leave +/-MAX_ABS_VALUE.
 func _p3_try_build(rule_id: String, gen: RandomNumberGenerator, force_min: bool) -> Dictionary:
     var minimums: Dictionary = P3_PARAM_MINIMUMS[rule_id]
@@ -400,7 +421,7 @@ func _p3_try_build(rule_id: String, gen: RandomNumberGenerator, force_min: bool)
     for param_name in minimums.keys():
         var minimum: int = minimums[param_name]
         rule[param_name] = minimum if force_min else _p3_pick_param(minimum, gen)
-    var count: int = gen.randi_range(PuzzleBank.MIN_TERMS, PuzzleBank.MAX_TERMS)
+    var count: int = gen.randi_range(_min_displayed_terms(rule_id), PuzzleBank.MAX_TERMS)
     var terms: Array = []
     match rule_id:
         "square":
@@ -795,24 +816,81 @@ func test_property_3_validator() -> void:
 
 const P4_SCENARIOS: Array[String] = ["adjacent", "first and last", "random positions", "same terms, other fields differ"]
 
+## Longest run of equal consecutive values that two arrays share.
+func _bank_shared_run(first: Array, second: Array) -> int:
+    var longest: int = 0
+    for i in range(first.size()):
+        for j in range(second.size()):
+            var length: int = 0
+            while i + length < first.size() and j + length < second.size() and first[i + length] == second[j + length]:
+                length += 1
+            longest = maxi(longest, length)
+    return longest
+
+
+## First differences of `terms`.
+func _bank_diffs(terms: Array) -> Array:
+    var diffs: Array = []
+    for i in range(1, terms.size()):
+        diffs.append(int(terms[i]) - int(terms[i - 1]))
+    return diffs
+
+
+## True when `inner` has at least 2 distinct values and appears as a contiguous run inside `outer`.
+func _bank_contains_run(outer: Array, inner: Array) -> bool:
+    var distinct: Dictionary = {}
+    for value in inner:
+        distinct[value] = true
+    if distinct.size() < 2 or inner.size() > outer.size():
+        return false
+    for start in range(outer.size() - inner.size() + 1):
+        if outer.slice(start, start + inner.size()) == inner:
+            return true
+    return false
+
+
+## Test-local clash check for generated banks (v2). The banks of Properties 4, 11 and 12 test other things,
+## so their puzzles must not be near-duplicates of each other (design.md, "Near-duplicate detection (v2)").
+## This check is stricter than the rule: a shared run of 3 values counts, and differences and mirrors are
+## compared across the whole bank instead of inside one level.
+func _bank_clash(candidate: Dictionary, accepted: Array) -> bool:
+    var chain: Array = candidate["terms"] + [candidate["a"]]
+    var diffs: Array = _bank_diffs(candidate["terms"])
+    for other in accepted:
+        var other_chain: Array = other["terms"] + [other["a"]]
+        var reversed_chain: Array = other_chain.duplicate()
+        reversed_chain.reverse()
+        if _bank_shared_run(chain, other_chain) >= 3 or _bank_shared_run(chain, reversed_chain) >= 3:
+            return true
+        var other_diffs: Array = _bank_diffs(other["terms"])
+        if _bank_contains_run(diffs, other_diffs) or _bank_contains_run(other_diffs, diffs):
+            return true
+        var ids: Array = [candidate["rule"]["id"], other["rule"]["id"]]
+        if ids.has("mul") and ids.has("div") and candidate["rule"]["n"] == other["rule"]["n"]:
+            return true
+    return false
+
 
 ## Builds a bank with `per_level` puzzles in every level and distinct terms within each level.
-## Puzzles come from the Property 3 generator, which is checked valid there.
+## Puzzles come from the Property 3 generator, which is checked valid there. No two puzzles in the
+## bank are near-duplicates (v2), so the bank itself has no validation error.
 func _p4_make_bank(gen: RandomNumberGenerator, per_level: int) -> Dictionary:
     var bank: Dictionary = {}
+    var accepted: Array = []
     for level in PuzzleBank.LEVELS:
         var pool: Array = []
         var seen: Dictionary = {}
         var attempts: int = 0
-        while pool.size() < per_level and attempts < 500:
+        while pool.size() < per_level and attempts < 5000:
             attempts += 1
             var rule_id: String = P3_RULE_IDS[gen.randi_range(0, P3_RULE_IDS.size() - 1)]
             var puzzle: Dictionary = _p3_make_puzzle(rule_id, level, gen)
             var key: String = var_to_str(puzzle["terms"])
-            if seen.has(key):
+            if seen.has(key) or _bank_clash(puzzle, accepted):
                 continue
             seen[key] = true
             pool.append(puzzle)
+            accepted.append(puzzle)
         bank[level] = pool
     return bank
 
@@ -920,7 +998,10 @@ func test_property_4_duplicate_terms() -> void:
         if not clashes_in_b:
             counts["cross_level"] = int(counts["cross_level"]) + 1
             var cross_issues: Array = PuzzleBank.validate_bank(cross_bank, per_level)
-            if str(problems["cross_level"]).is_empty() and not cross_issues.is_empty():
+            # v2 (requirement 3.18): equal terms in two levels are still not DUPLICATE_TERMS, but they share a
+            # run of values across levels, so exactly one NEAR_DUPLICATE is reported and nothing else.
+            var cross_ok: bool = cross_issues.size() == 1 and str(cross_issues[0].get("code", "")) == PuzzleBank.ERR_NEAR_DUPLICATE and str(cross_issues[0].get("field", "")) == "terms" and _p4_duplicate_issues(cross_issues).is_empty()
+            if str(problems["cross_level"]).is_empty() and not cross_ok:
                 problems["cross_level"] = "%s %s to %s: %s" % [tag, level_a, level_b, _p3_format_issues(cross_issues)]
 
         # A duplicate in every level is reported for every level.
@@ -954,7 +1035,7 @@ func test_property_4_duplicate_terms() -> void:
     if non_adjacent == 0:
         scenarios_problem = "no duplicate at non-adjacent positions"
     check("Property 4 generator coverage (adjacent, first and last, random positions, other fields differ)", scenarios_problem.is_empty(), scenarios_problem)
-    check("Property 4 equal terms in different levels are not duplicates (%d banks)" % int(counts["cross_level"]), str(problems["cross_level"]).is_empty() and int(counts["cross_level"]) >= ITERATIONS / 2, str(problems["cross_level"]) if not str(problems["cross_level"]).is_empty() else "only %d banks ran" % int(counts["cross_level"]))
+    check("Property 4 equal terms in different levels are not DUPLICATE_TERMS but give exactly one NEAR_DUPLICATE (v2) (%d banks)" % int(counts["cross_level"]), str(problems["cross_level"]).is_empty() and int(counts["cross_level"]) >= ITERATIONS / 2, str(problems["cross_level"]) if not str(problems["cross_level"]).is_empty() else "only %d banks ran" % int(counts["cross_level"]))
     check("Property 4 a duplicate in every level is reported for every level (%d banks)" % int(counts["all_levels"]), str(problems["all_levels"]).is_empty() and int(counts["all_levels"]) == ITERATIONS, str(problems["all_levels"]))
     check("Property 4 validate_bank is read-only and deterministic", str(problems["read_only"]).is_empty(), str(problems["read_only"]))
 
@@ -967,10 +1048,14 @@ func test_property_4_duplicate_terms() -> void:
         {"q": "2, 4, 6, 8, 10, ?", "terms": [2, 4, 6, 8, 10], "a": 12, "o": [11, 12, 14, 16], "hint": "Add 2 each time.", "hint_sw": "Ongeza 2 kila mara.", "d": 2, "rule": {"id": "add", "n": 2}},
     ]
     var example_issues: Array = PuzzleBank.validate_bank(example_bank, 2)
-    check("Property 4 example: [2, 4, 6, 8] and [2, 4, 6, 8, 10] are not duplicates", example_issues.is_empty(), _p3_format_issues(example_issues))
-    var triple_pool: Array = example_bank["beginner"]
-    triple_pool.append(triple_pool[0].duplicate(true))
-    triple_pool.append(triple_pool[0].duplicate(true))
+    # v2 (requirement 3.18): [2, 4, 6, 8] and [2, 4, 6, 8, 10] are not the same terms (no DUPLICATE_TERMS), but they
+    # share a run of 5 values, so the later one is a NEAR_DUPLICATE of the earlier one and nothing else is reported.
+    check("Property 4 example: [2, 4, 6, 8] and [2, 4, 6, 8, 10] are not DUPLICATE_TERMS but one NEAR_DUPLICATE on beginner[1] (v2)", _p4_duplicate_issues(example_issues).is_empty() and _vc_bank_signature(example_issues) == ["NEAR_DUPLICATE beginner[1] terms"], _p3_format_issues(example_issues))
+    # Three puzzles with the same terms. The longer [2, 4, 6, 8, 10] is left out, because under v2 it is a
+    # NEAR_DUPLICATE of every copy and this example is about DUPLICATE_TERMS only.
+    var triple_source: Dictionary = example_bank["beginner"][0]
+    var triple_pool: Array = [triple_source, triple_source.duplicate(true), triple_source.duplicate(true)]
+    example_bank["beginner"] = triple_pool
     var triple_issues: Array = PuzzleBank.validate_bank(example_bank, 2)
     var triple_duplicates: Array = _p4_duplicate_issues(triple_issues)
     check("Property 4 example: three puzzles with the same terms give at least one DUPLICATE_TERMS", triple_duplicates.size() >= 1 and triple_duplicates.size() == triple_issues.size(), _p3_format_issues(triple_issues))
@@ -1568,7 +1653,7 @@ func _p10_try_build(rule_id: String, gen: RandomNumberGenerator, small: bool) ->
     for param_name in minimums.keys():
         var minimum: int = minimums[param_name]
         rule[param_name] = minimum if small else _p3_pick_param(minimum, gen)
-    var count: int = gen.randi_range(PuzzleBank.MIN_TERMS, PuzzleBank.MAX_TERMS)
+    var count: int = gen.randi_range(_min_displayed_terms(rule_id), PuzzleBank.MAX_TERMS)
     var start: Array = []
     match rule_id:
         "square":
@@ -2682,7 +2767,7 @@ const P12_VALIDATION_CODES: Array[String] = [
     "UNKNOWN_LEVEL", "MISSING_KEY", "UNKNOWN_KEY", "WRONG_TYPE", "MALFORMED_TERMS", "BAD_OPTIONS",
     "ANSWER_NOT_IN_OPTIONS", "RATING_OUT_OF_BAND", "UNKNOWN_RULE", "MISSING_PARAM", "EXTRA_PARAM",
     "NON_INTEGER_PARAM", "PARAM_OUT_OF_RANGE", "TERMS_BREAK_RULE", "NEXT_TERM_INVALID", "ANSWER_MISMATCH",
-    "BAD_HINT", "Q_MISMATCH", "DUPLICATE_TERMS", "TOO_FEW_PUZZLES", "BAD_BANK",
+    "BAD_HINT", "Q_MISMATCH", "DUPLICATE_TERMS", "TOO_FEW_PUZZLES", "TOO_MANY_PUZZLES", "BAD_BANK",
 ]
 
 # Both validation errors and lint warnings carry exactly these five keys.
@@ -2776,8 +2861,19 @@ func _p12_expected_lint(puzzle: Dictionary, placed: Dictionary) -> Array:
         if numbers == null:
             continue
         var written: Array = numbers
-        if typeof(answer) == TYPE_INT and written.has(int(answer)):
-            pairs.append("%s:HINT_CONTAINS_ANSWER" % field)
+        # v2 (requirements 13.9, design "Hint lint policy v2" (a)): the answer is reported only when it
+        # is written more often than the number of rule parameters that equal it.
+        if typeof(answer) == TYPE_INT:
+            var written_count: int = 0
+            for number in written:
+                if int(number) == int(answer):
+                    written_count += 1
+            var allowed_count: int = 0
+            for param_name in P12_PARAM_NAMES:
+                if params.has(param_name) and int(params[param_name]) == int(answer):
+                    allowed_count += 1
+            if written_count > allowed_count:
+                pairs.append("%s:HINT_CONTAINS_ANSWER" % field)
         for param_name in P12_PARAM_NAMES:
             if params.has(param_name) and not written.has(int(params[param_name])):
                 pairs.append("%s:HINT_MISSING_PARAM" % field)
@@ -3052,19 +3148,21 @@ func _p12_run_case(case: Dictionary, stats: Dictionary) -> void:
 ## Banks of collision-free puzzles (the answer is never a rule parameter), distinct terms per level.
 func _p12_make_bank(gen: RandomNumberGenerator, per_level: int) -> Dictionary:
     var bank: Dictionary = {}
+    var accepted: Array = []
     for level in PuzzleBank.LEVELS:
         var pool: Array = []
         var seen: Dictionary = {}
         var attempts: int = 0
-        while pool.size() < per_level and attempts < 500:
+        while pool.size() < per_level and attempts < 5000:
             attempts += 1
             var rule_id: String = P3_RULE_IDS[gen.randi_range(0, P3_RULE_IDS.size() - 1)]
             var puzzle: Dictionary = _p12_make_base(rule_id, level, gen)
             var key: String = var_to_str(puzzle["terms"])
-            if seen.has(key) or _p12_params(puzzle).has(int(puzzle["a"])):
+            if seen.has(key) or _p12_params(puzzle).has(int(puzzle["a"])) or _bank_clash(puzzle, accepted):
                 continue
             seen[key] = true
             pool.append(puzzle)
+            accepted.append(puzzle)
         bank[level] = pool
     return bank
 
@@ -3368,16 +3466,19 @@ func _vc_bank_signature(issues: Array) -> Array:
 
 
 ## A valid bank: `count` puzzles per level, each an `add` by 1 puzzle with its own terms.
-## The rating is the lowest value of the level's band.
+## The starts are 10 apart inside a level and 200 apart between levels, so no two puzzles share a run of
+## 4 values (v2 near-duplicate rule). The rating is the lowest value of the level's band.
 func _vc_make_bank(count: int) -> Dictionary:
     var band_minimums: Dictionary = {"beginner": 1, "easy": 5, "intermediate": 9, "advanced": 13, "expert": 17}
     var bank: Dictionary = {}
+    var level_offset: int = 0
     for level in band_minimums.keys():
         var pool: Array = []
         for i in range(count):
-            var start: int = i + 1
+            var start: int = level_offset + 10 * i + 1
             pool.append({"q": "%d, %d, %d, %d, ?" % [start, start + 1, start + 2, start + 3], "terms": [start, start + 1, start + 2, start + 3], "a": start + 4, "o": [start + 4, start + 5, start + 6, start + 7], "hint": "Add 1 each time.", "hint_sw": "Ongeza 1 kila mara.", "d": band_minimums[level], "rule": {"id": "add", "n": 1}})
         bank[level] = pool
+        level_offset += 200
     return bank
 
 
@@ -3400,7 +3501,7 @@ func test_validator_cases() -> void:
         ["valid cube", {"q": "1, 8, 27, 64, ?", "terms": [1, 8, 27, 64], "a": 125, "o": [100, 120, 125, 216], "hint": "These are cube numbers.", "hint_sw": "Hizi ni namba za mchemraba.", "d": 13, "rule": {"id": "cube"}}, "advanced", []],
         ["valid fibonacci", {"q": "1, 1, 2, 3, 5, ?", "terms": [1, 1, 2, 3, 5], "a": 8, "o": [6, 7, 8, 9], "hint": "Add the previous two numbers.", "hint_sw": "Jumlisha namba mbili zilizotangulia.", "d": 9, "rule": {"id": "fibonacci"}}, "intermediate", []],
         ["valid growing_add", {"q": "2, 3, 5, 8, 12, ?", "terms": [2, 3, 5, 8, 12], "a": 17, "o": [15, 16, 17, 18], "hint": "The added amount increases by 1.", "hint_sw": "Kiasi kinachoongezwa huongezeka kwa 1.", "d": 17, "rule": {"id": "growing_add", "first": 1, "delta": 1}}, "expert", []],
-        ["valid mul_add", {"q": "1, 3, 7, 15, ?", "terms": [1, 3, 7, 15], "a": 31, "o": [29, 31, 33, 63], "hint": "Multiply by 2 then add 1.", "hint_sw": "Zidisha kwa 2 kisha ongeza 1.", "d": 14, "rule": {"id": "mul_add", "m": 2, "n": 1}}, "advanced", []],
+        ["valid mul_add (5 terms, the v2 minimum)", {"q": "1, 3, 7, 15, 31, ?", "terms": [1, 3, 7, 15, 31], "a": 63, "o": [61, 63, 65, 127], "hint": "Multiply by 2 then add 1.", "hint_sw": "Zidisha kwa 2 kisha ongeza 1.", "d": 14, "rule": {"id": "mul_add", "m": 2, "n": 1}}, "advanced", []],
         ["valid alt_add", {"q": "1, 3, 6, 8, 11, ?", "terms": [1, 3, 6, 8, 11], "a": 13, "o": [12, 13, 14, 16], "hint": "Add 2, then 3, then 2, then 3.", "hint_sw": "Ongeza 2, kisha 3, kisha 2, kisha 3.", "d": 14, "rule": {"id": "alt_add", "x": 2, "y": 3}}, "advanced", []],
         # Answer and options.
         ["incorrect answer (a and option changed to 50) -> ANSWER_MISMATCH a", _vc_with({"a": 50, "o": [36, 42, 50, 54]}), "easy", ["ANSWER_MISMATCH a"]],
@@ -3557,1183 +3658,2119 @@ func test_whitespace_hint_handling() -> void:
     check("Whitespace hint handling: the valid base puzzle has no errors and no warnings", PuzzleBank.validate_puzzle(_vc_base(), level).is_empty() and PuzzleBank.lint_hints(_vc_base()).is_empty())
 
 
-## Property 13: rubric rating stays within bounds.
-## Expected values come from a reference written here from the design's rubric tables.
-## It does not call the production rubric and does not read the RUBRIC_* constants.
-## The add/sub tier reads rule.n and max_term, never terms.size(). Only the Length modifier does.
-## **Validates: Requirements 2.8, 2.10**
-const P13_BANDS := {1: [1, 4], 5: [5, 8], 9: [9, 12], 13: [13, 16], 17: [17, 20]}
-const P13_MAX_PARAM: int = 1000
-const P13_MAX_ABS: int = 1000000
-const P13_RANDOM_PER_RULE: int = 200
-const P13_MAX_TERM_PICKS: Array[int] = [0, 1, 99, 100, 101, 499, 500, 501, 1000000]
-const P13_PARAM_PICKS: Array[int] = [1, 2, 3, 4, 5, 6, 9, 10, 11, 1000]
-const P13_EXTRA_KEYS: Array[String] = ["n", "m", "x", "y", "first", "delta", "extra", "N"]
-const P13_GRID_STEPS: Array[int] = [1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1000]
-const P13_GRID_MAX_TERMS: Array[int] = [0, 99, 100, 499, 500, 501, 1000000]
-const P13_FAMILIES: Array[String] = [
-    "malformed terms",
-    "unknown rule id",
-    "missing parameter",
-    "extra parameter",
-    "non-integer parameter",
-    "out-of-range parameter",
-]
+## ---------------------------------------------------------------------------
+## Rubric v2 tests (task 6.11). Validates: Requirements 2.8, 2.15, 2.16, 2.17, 2.18.
+## Expected values come from a reference written here from the text of design.md ("Rubric v2"):
+## the tier decision table and the three modifiers. The reference never calls the production
+## rubric and never reads the RUBRIC_* constants. Valid inputs are built with the closed-form
+## reference of Property 10 (`_p10_ref_sequence`), so the next term is also test-local.
+## The rating reads terms, rule and the next term only. It never reads terms.size().
+## ---------------------------------------------------------------------------
+const RV_BANDS := {1: [1, 4], 5: [5, 8], 9: [9, 12], 13: [13, 16], 17: [17, 20]}
+const RV_PARAM_PICKS: Array[int] = [1, 2, 3, 4, 5, 6, 9, 10, 11, 19, 20, 21, 29, 30, 31, 39, 40, 49, 50, 51, 60, 100, 1000]
+const RV_MUL_PICKS: Array[int] = [2, 3, 4, 5, 6, 9, 10, 11, 20, 100, 1000]
+const RV_DIV_PICKS: Array[int] = [2, 3, 4, 5, 6, 7, 9, 10, 11]
+const RV_PAIR_PICKS: Array[int] = [1, 2, 4, 5, 6, 9, 10, 11, 20, 1000]
+const RV_STARTS_ADD: Array[int] = [-1000, -501, -500, -37, -1, 0, 1, 6, 17, 99, 100, 250, 440, 490, 499, 500, 501, 100000]
+const RV_STARTS_MUL: Array[int] = [-7, -1, 0, 1, 2, 3, 5, 9, 12, 100]
+const RV_STARTS_SMALL: Array[int] = [-60, 0, 1, 5, 7, 100, 480]
+const RV_ROOTS: Array[int] = [1, 2, 3, 4, 5, 9, 10, 17, 31, 90]
+const RV_SQUARE_ROOTS: Array[int] = [1, 2, 3, 4, 5, 9, 10, 17, 31, 99, 500, 980]
+const RV_FIB_STARTS: Array = [[1, 1], [0, 1], [1, 0], [1, 2], [2, 1], [0, 0], [3, 4], [-1, 1], [5, -2], [6, 7], [21, 34], [1, 3]]
+const RV_RANDOM_PER_RULE: int = 150
+const RV_MIN_CASES_PER_RULE: int = 100
 
 
-## Reference tier base from the design's constants table.
-func _p13_ref_tier(rule_id: String, rule: Dictionary, max_term: int) -> int:
-    match rule_id:
-        "add", "sub":
-            if int(rule["n"]) <= 10 and max_term <= 500:
-                return 1
-            return 5
-        "mul", "div":
-            if int(rule["n"]) >= 4:
-                return 9
-            return 5
-        "square", "fibonacci":
-            return 9
-        "cube":
-            return 13
-        "mul_add":
-            if int(rule["m"]) == 2 and int(rule["n"]) <= 9:
-                return 13
-            return 17
-        "alt_add":
-            if int(rule["x"]) <= 9 and int(rule["y"]) <= 9:
-                return 13
-            return 17
-        "growing_add":
-            return 17
-    return -1
-
-
-func _p13_ref_modifier_total(rule: Dictionary, max_term: int, count: int) -> int:
-    var max_param := 0
-    for key in rule.keys():
-        if key != "id":
-            max_param = maxi(max_param, int(rule[key]))
-    var total := 0
-    if max_term >= 100:
-        total += 1
-    if max_param >= 6:
-        total += 1
-    if count == 4:
-        total += 1
-    return total
-
-
-func _p13_max_term(terms: Array) -> int:
-    var largest := 0
+## Largest absolute value among the displayed terms.
+func _rv_max_term(terms: Array) -> int:
+    var largest: int = 0
     for item in terms:
         largest = maxi(largest, absi(int(item)))
     return largest
 
 
-## `count` integers whose largest absolute value is exactly `max_term`, with random signs.
-func _p13_terms(count: int, max_term: int, gen: RandomNumberGenerator) -> Array:
-    var terms: Array = []
-    var max_index: int = gen.randi_range(0, count - 1)
-    for i in range(count):
-        var magnitude: int = max_term if i == max_index else gen.randi_range(0, max_term)
-        terms.append(-magnitude if gen.randi_range(0, 1) == 1 else magnitude)
-    return terms
+## Canonical start (design.md, "Rubric v2", decisions 3 and 4).
+func _rv_canonical(rule_id: String, terms: Array) -> bool:
+    match rule_id:
+        "fibonacci":
+            return (int(terms[0]) == 1 and int(terms[1]) == 1) or (int(terms[0]) == 0 and int(terms[1]) == 1)
+        "square", "cube":
+            return int(terms[0]) == 1
+    return false
 
 
-func _p13_pick_param(minimum: int, gen: RandomNumberGenerator) -> int:
-    match gen.randi_range(0, 2):
-        0:
-            return clampi(P13_PARAM_PICKS[gen.randi_range(0, P13_PARAM_PICKS.size() - 1)], minimum, P13_MAX_PARAM)
-        1:
-            return gen.randi_range(minimum, 12)
-    return gen.randi_range(minimum, P13_MAX_PARAM)
-
-
-func _p13_make_rule(rule_id: String, gen: RandomNumberGenerator) -> Dictionary:
-    var rule: Dictionary = {"id": rule_id}
-    var minimums: Dictionary = P3_PARAM_MINIMUMS[rule_id]
-    for param_name in minimums.keys():
-        rule[param_name] = _p13_pick_param(int(minimums[param_name]), gen)
-    return rule
-
-
-func _p13_pick_max_term(gen: RandomNumberGenerator) -> int:
-    match gen.randi_range(0, 2):
-        0:
-            return P13_MAX_TERM_PICKS[gen.randi_range(0, P13_MAX_TERM_PICKS.size() - 1)]
-        1:
-            return gen.randi_range(0, 600)
-    return gen.randi_range(0, P13_MAX_ABS)
-
-
-## Empty string when the rating is valid. `expected_tier` above 0 also pins the reference to a literal.
-func _p13_valid_problem(terms: Array, rule: Dictionary, expected_tier: int) -> String:
+## Tier base from the decision table, row by row.
+func _rv_base(rule: Dictionary, terms: Array, next: int) -> int:
     var rule_id: String = rule["id"]
-    var max_term: int = _p13_max_term(terms)
-    var tier: int = _p13_ref_tier(rule_id, rule, max_term)
-    var modifiers: int = _p13_ref_modifier_total(rule, max_term, terms.size())
-    var label := "%s %s terms=%s" % [rule_id, var_to_str(rule), str(terms)]
-    if expected_tier > 0 and tier != expected_tier:
-        return "reference tier %d differs from the literal %d for %s" % [tier, expected_tier, label]
+    match rule_id:
+        "add", "sub":
+            var step: int = rule["n"]
+            if _rv_max_term(terms) <= 500 and (step <= 10 or (step % 10 == 0 and step <= 50)):
+                return 1
+            return 5
+        "mul":
+            if int(rule["n"]) <= 3:
+                return 5
+            return 9 if absi(next) <= 500 else 13
+        "div":
+            return 5 if int(rule["n"]) <= 3 else 9
+        "fibonacci", "square":
+            return 5 if _rv_canonical(rule_id, terms) else 9
+        "cube":
+            return 9 if _rv_canonical(rule_id, terms) else 13
+        "alt_add":
+            var large_steps: int = (1 if int(rule["x"]) >= 10 else 0) + (1 if int(rule["y"]) >= 10 else 0)
+            return [9, 13, 17][large_steps]
+        "growing_add":
+            if int(rule["first"]) == 1 and int(rule["delta"]) == 1:
+                return 9
+            return 13 if int(rule["delta"]) <= 4 else 17
+        "mul_add":
+            if int(rule["m"]) == 2 and int(rule["n"]) <= 9:
+                return 13
+            return 17
+    return -1
+
+
+## [Messy parameter, Large answer, Non-round answer], each 0 or 1.
+func _rv_modifiers(rule: Dictionary, next: int) -> Array:
+    var messy: int = 0
+    for key in rule.keys():
+        if key == "id":
+            continue
+        var parameter: int = rule[key]
+        if parameter >= 6 and parameter % 10 != 0:
+            messy = 1
+    var large: int = 1 if absi(next) >= 100 else 0
+    var non_round: int = 1 if absi(next) >= 20 and absi(next) % 10 != 0 else 0
+    return [messy, large, non_round]
+
+
+func _rv_rating(rule: Dictionary, terms: Array, next: int) -> int:
+    var modifiers: Array = _rv_modifiers(rule, next)
+    return _rv_base(rule, terms, next) + int(modifiers[0]) + int(modifiers[1]) + int(modifiers[2])
+
+
+## {"rule", "terms", "next"} from the closed-form reference, or {} when a value leaves +/-MAX_ABS_VALUE.
+func _rv_case(rule: Dictionary, start: Array, count: int) -> Dictionary:
+    var sequence: Array = _p10_ref_sequence(rule["id"], rule, start, count)
+    if sequence.is_empty():
+        return {}
+    return {"rule": rule, "terms": sequence.slice(0, count), "next": sequence[count], "start": start}
+
+
+func _rv_push(cases: Array, rule: Dictionary, start: Array, count: int) -> void:
+    var built: Dictionary = _rv_case(rule, start, count)
+    if not built.is_empty():
+        cases.append(built)
+
+
+## Deterministic grid of valid inputs for one rule id. `forced_count` of 0 rotates the count 4 to 8.
+func _rv_grid(rule_id: String, forced_count: int = 0) -> Array:
+    var cases: Array = []
+    var index: int = 0
+    match rule_id:
+        "add", "sub":
+            for step in RV_PARAM_PICKS:
+                for start in RV_STARTS_ADD:
+                    index += 1
+                    _rv_push(cases, {"id": rule_id, "n": step}, [start], forced_count if forced_count > 0 else 4 + index % 5)
+        "mul":
+            for step in RV_MUL_PICKS:
+                for start in RV_STARTS_MUL:
+                    index += 1
+                    _rv_push(cases, {"id": rule_id, "n": step}, [start], forced_count if forced_count > 0 else 4 + index % 5)
+        "div":
+            for step in RV_DIV_PICKS:
+                for multiple in [-3, 0, 1, 2, 7]:
+                    index += 1
+                    var count: int = forced_count if forced_count > 0 else 4 + index % 5
+                    var power: int = _p10_pow_capped(step, count, PuzzleBank.MAX_ABS_VALUE)
+                    if power <= PuzzleBank.MAX_ABS_VALUE:
+                        _rv_push(cases, {"id": rule_id, "n": step}, [multiple * power], count)
+        "square":
+            for root in RV_SQUARE_ROOTS:
+                for count in range(4, 9):
+                    if forced_count == 0 or forced_count == count:
+                        _rv_push(cases, {"id": rule_id}, [root], count)
+        "cube":
+            for root in RV_ROOTS:
+                for count in range(4, 9):
+                    if forced_count == 0 or forced_count == count:
+                        _rv_push(cases, {"id": rule_id}, [root], count)
+        "fibonacci":
+            for pair in RV_FIB_STARTS:
+                for count in range(4, 9):
+                    if forced_count == 0 or forced_count == count:
+                        _rv_push(cases, {"id": rule_id}, pair, count)
+        "alt_add":
+            for first_step in RV_PAIR_PICKS:
+                for second_step in RV_PAIR_PICKS:
+                    for start in RV_STARTS_SMALL:
+                        index += 1
+                        _rv_push(cases, {"id": rule_id, "x": first_step, "y": second_step}, [start], forced_count if forced_count > 0 else 4 + index % 5)
+        "growing_add":
+            for first_step in RV_PAIR_PICKS:
+                for delta in RV_PAIR_PICKS:
+                    for start in RV_STARTS_SMALL:
+                        index += 1
+                        _rv_push(cases, {"id": rule_id, "first": first_step, "delta": delta}, [start], forced_count if forced_count > 0 else 4 + index % 5)
+        "mul_add":
+            for multiplier in RV_PAIR_PICKS:
+                if multiplier < 2:
+                    continue
+                for addend in RV_PAIR_PICKS:
+                    for start in RV_STARTS_SMALL:
+                        index += 1
+                        _rv_push(cases, {"id": rule_id, "m": multiplier, "n": addend}, [start], forced_count if forced_count > 0 else 4 + index % 5)
+    return cases
+
+
+## `RV_RANDOM_PER_RULE` seeded random valid inputs for one rule id (random parameters, seeds and counts).
+func _rv_random_cases(rule_id: String, gen: RandomNumberGenerator) -> Array:
+    var cases: Array = []
+    var attempts: int = 0
+    while cases.size() < RV_RANDOM_PER_RULE and attempts < RV_RANDOM_PER_RULE * 20:
+        attempts += 1
+        var built: Dictionary = _p10_try_build(rule_id, gen, false)
+        if not built.is_empty():
+            cases.append(built)
+    return cases
+
+
+func _rv_new_stats() -> Dictionary:
+    return {"cases": 0, "bases": {}, "ratings": {}, "modifier_values": {}, "rules": {}}
+
+
+## "" when production agrees with the reference for one valid input. Also records coverage in `stats`.
+func _rv_valid_problem(case: Dictionary, stats: Dictionary) -> String:
+    var terms: Array = case["terms"]
+    var rule: Dictionary = case["rule"]
+    var next: int = case["next"]
+    var label: String = "%s %s terms %s" % [rule["id"], var_to_str(rule), str(terms)]
     var before: String = var_to_str([terms, rule])
+    var base: int = _rv_base(rule, terms, next)
+    var modifiers: Array = _rv_modifiers(rule, next)
+    var expected: int = base + int(modifiers[0]) + int(modifiers[1]) + int(modifiers[2])
     var actual: int = PuzzleBank.rubric_rating(terms, rule)
     var again: int = PuzzleBank.rubric_rating(terms, rule)
-    if actual < 1 or actual > 20:
-        return "rating %d is outside 1..20 for %s" % [actual, label]
-    if actual - tier < 0 or actual - tier > 3:
-        return "rating %d minus tier %d is not 0..3 for %s" % [actual, tier, label]
-    if actual != tier + modifiers:
-        return "rating %d, expected tier %d + modifiers %d for %s" % [actual, tier, modifiers, label]
-    var band: Array = P13_BANDS[tier]
-    if actual < int(band[0]) or actual > int(band[1]):
-        return "rating %d is outside the band %s of tier %d for %s" % [actual, str(band), tier, label]
+    var production_next: Dictionary = PuzzleBank.compute_next_term(terms, rule)
+    stats["cases"] += 1
+    stats["bases"][base] = true
+    stats["ratings"][expected] = true
+    stats["rules"][rule["id"]] = int(stats["rules"].get(rule["id"], 0)) + 1
+    for position in range(3):
+        stats["modifier_values"]["%d:%d" % [position, modifiers[position]]] = true
+    if not PuzzleBank.check_terms_follow_rule(terms, rule).is_empty() or not production_next["ok"] or int(production_next["value"]) != next:
+        return "generator and production disagree on validity or next term for %s (reference next %d)" % [label, next]
+    if not RV_BANDS.has(base) or expected < RV_BANDS[base][0] or expected > RV_BANDS[base][1] or expected < 1 or expected > 20:
+        return "reference rating %d is outside the band of base %d for %s" % [expected, base, label]
+    if actual != expected:
+        return "rubric_rating gave %d, reference %d (base %d, modifiers %s) for %s" % [actual, expected, base, str(modifiers), label]
     if again != actual:
-        return "repeated call gave %d then %d for %s" % [actual, again, label]
+        return "second call gave %d, first gave %d for %s" % [again, actual, label]
     if var_to_str([terms, rule]) != before:
-        return "rubric_rating modified its arguments for %s" % label
+        return "rubric_rating changed its arguments for %s" % label
     return ""
 
 
-## Empty string when rubric_rating returns -1 and leaves its arguments unchanged.
-func _p13_invalid_problem(case_name: String, terms: Array, rule: Dictionary) -> String:
-    var before: String = var_to_str([terms, rule])
-    var actual: int = PuzzleBank.rubric_rating(terms, rule)
-    var again: int = PuzzleBank.rubric_rating(terms, rule)
-    if actual != -1:
-        return "%s: returned %d, expected -1 (terms=%s rule=%s)" % [case_name, actual, str(terms), var_to_str(rule)]
-    if again != -1 or var_to_str([terms, rule]) != before:
-        return "%s: repeated call or read-only check failed" % case_name
-    return ""
-
-
-## Hand-computed ratings: [label, terms, rule, expected rating]. They use no reference code.
-func _p13_literal_cases() -> Array:
-    return [
-        ["lowest rating", [1, 2, 3, 4, 5], {"id": "add", "n": 1}, 1],
-        ["square, max_term 25", [1, 4, 9, 16, 25], {"id": "square"}, 9],
-        ["square, max_term 99 (no Size)", [3, 9, 27, 81, 99], {"id": "square"}, 9],
-        ["square, max_term 100 (Size)", [3, 9, 27, 81, 100], {"id": "square"}, 10],
-        ["add n=5, no Parameter", [0, 5, 10, 15, 20], {"id": "add", "n": 5}, 1],
-        ["add n=6, Parameter", [0, 6, 12, 18, 24], {"id": "add", "n": 6}, 2],
-        ["add n=6, 4 terms, Parameter and Length", [0, 6, 12, 18], {"id": "add", "n": 6}, 3],
-        ["mul_add m=2 n=5, max_param 5", [1, 2, 3, 4, 5], {"id": "mul_add", "m": 2, "n": 5}, 13],
-        ["mul_add m=2 n=6, max_param 6", [1, 2, 3, 4, 5], {"id": "mul_add", "m": 2, "n": 6}, 14],
-        ["cube, 4 terms, Length", [1, 8, 27, 64], {"id": "cube"}, 14],
-        ["cube, 8 terms, Size", [1, 8, 27, 64, 125, 216, 343, 512], {"id": "cube"}, 14],
-        ["growing_add example", [2, 3, 5, 8, 12], {"id": "growing_add", "first": 1, "delta": 1}, 17],
-        ["negative terms count by absolute value", [-501, -499, -497, -495, -493], {"id": "add", "n": 2}, 6],
-        ["add n=10 with a term above 500", [480, 490, 500, 510, 520], {"id": "add", "n": 10}, 7],
-        ["alt_add x=9 y=9, Parameter", [1, 10, 19, 28, 37], {"id": "alt_add", "x": 9, "y": 9}, 14],
-        ["fibonacci, 8 terms", [1, 1, 2, 3, 5, 8, 13, 21], {"id": "fibonacci"}, 9],
-        ["highest rating", [100, 200, 300, 400], {"id": "growing_add", "first": 1000, "delta": 1000}, 20],
-    ]
-
-
-## Tier boundaries: [label, rule, literal tier base, max_term]. Each is rated with 4 to 8 terms at that max_term.
-func _p13_tier_cases() -> Array:
-    return [
-        ["add n=1", {"id": "add", "n": 1}, 1, 0],
-        ["add n=10", {"id": "add", "n": 10}, 1, 500],
-        ["add n=10, max_term 501", {"id": "add", "n": 10}, 5, 501],
-        ["add n=11", {"id": "add", "n": 11}, 5, 500],
-        ["add n=1000", {"id": "add", "n": 1000}, 5, 0],
-        ["sub n=10", {"id": "sub", "n": 10}, 1, 500],
-        ["sub n=10, max_term 501", {"id": "sub", "n": 10}, 5, 501],
-        ["sub n=11", {"id": "sub", "n": 11}, 5, 500],
-        ["sub n=1, max_term 1000000", {"id": "sub", "n": 1}, 5, 1000000],
-        ["mul n=2", {"id": "mul", "n": 2}, 5, 0],
-        ["mul n=3", {"id": "mul", "n": 3}, 5, 0],
-        ["mul n=4", {"id": "mul", "n": 4}, 9, 0],
-        ["mul n=1000", {"id": "mul", "n": 1000}, 9, 0],
-        ["div n=2", {"id": "div", "n": 2}, 5, 0],
-        ["div n=3", {"id": "div", "n": 3}, 5, 0],
-        ["div n=4", {"id": "div", "n": 4}, 9, 0],
-        ["div n=5", {"id": "div", "n": 5}, 9, 0],
-        ["square", {"id": "square"}, 9, 0],
-        ["fibonacci", {"id": "fibonacci"}, 9, 0],
-        ["cube", {"id": "cube"}, 13, 0],
-        ["mul_add m=2 n=1", {"id": "mul_add", "m": 2, "n": 1}, 13, 0],
-        ["mul_add m=2 n=9", {"id": "mul_add", "m": 2, "n": 9}, 13, 0],
-        ["mul_add m=2 n=10", {"id": "mul_add", "m": 2, "n": 10}, 17, 0],
-        ["mul_add m=3 n=1", {"id": "mul_add", "m": 3, "n": 1}, 17, 0],
-        ["mul_add m=1000 n=1000", {"id": "mul_add", "m": 1000, "n": 1000}, 17, 0],
-        ["alt_add x=1 y=1", {"id": "alt_add", "x": 1, "y": 1}, 13, 0],
-        ["alt_add x=9 y=9", {"id": "alt_add", "x": 9, "y": 9}, 13, 0],
-        ["alt_add x=10 y=1", {"id": "alt_add", "x": 10, "y": 1}, 17, 0],
-        ["alt_add x=1 y=10", {"id": "alt_add", "x": 1, "y": 10}, 17, 0],
-        ["alt_add x=9 y=10", {"id": "alt_add", "x": 9, "y": 10}, 17, 0],
-        ["alt_add x=10 y=9", {"id": "alt_add", "x": 10, "y": 9}, 17, 0],
-        ["alt_add x=1000 y=1000", {"id": "alt_add", "x": 1000, "y": 1000}, 17, 0],
-        ["growing_add first=1 delta=1", {"id": "growing_add", "first": 1, "delta": 1}, 17, 0],
-        ["growing_add first=1000 delta=1", {"id": "growing_add", "first": 1000, "delta": 1}, 17, 0],
-        ["growing_add first=1000 delta=1000", {"id": "growing_add", "first": 1000, "delta": 1000}, 17, 0],
-    ]
-
-
-func _p13_report(family: String, problems: Array[String], cases: int) -> void:
-    check("Property 13 %s (%d cases)" % [family, cases], problems.is_empty(), "; ".join(problems))
-
-
-func _p13_note(problems: Array[String], problem: String) -> void:
+func _rv_note(problems: Array[String], problem: String) -> void:
     if not problem.is_empty() and problems.size() < 3:
         problems.append(problem)
 
 
-func _p13_random_valid(gen: RandomNumberGenerator) -> void:
-    for rule_id in P3_RULE_IDS:
-        var problems: Array[String] = []
-        for i in range(P13_RANDOM_PER_RULE):
-            var rule: Dictionary = _p13_make_rule(rule_id, gen)
-            var terms: Array = _p13_terms(gen.randi_range(4, 8), _p13_pick_max_term(gen), gen)
-            _p13_note(problems, _p13_valid_problem(terms, rule, 0))
-        _p13_report("%s: rating is 1..20, equals tier base + 0..3 modifiers, inside its band" % rule_id, problems, P13_RANDOM_PER_RULE)
+func _rv_report(family: String, problems: Array[String], cases: int) -> void:
+    check("%s (%d cases)" % [family, cases], problems.is_empty(), "; ".join(problems))
 
 
-func _p13_literal_and_tier_checks(gen: RandomNumberGenerator) -> void:
-    var literal_problems: Array[String] = []
-    var literal_cases: Array = _p13_literal_cases()
-    for entry in literal_cases:
-        var terms: Array = entry[1]
-        var rule: Dictionary = entry[2]
-        var actual: int = PuzzleBank.rubric_rating(terms, rule)
-        if actual != int(entry[3]):
-            _p13_note(literal_problems, "%s: expected %d, got %d" % [entry[0], int(entry[3]), actual])
-        _p13_note(literal_problems, _p13_valid_problem(terms, rule, 0))
-    _p13_report("hand-computed ratings", literal_problems, literal_cases.size())
-    var tier_problems: Array[String] = []
-    var tier_count := 0
-    for entry in _p13_tier_cases():
-        var rule: Dictionary = entry[1]
-        for count in range(4, 9):
-            tier_count += 1
-            _p13_note(tier_problems, _p13_valid_problem(_p13_terms(count, int(entry[3]), gen), rule, int(entry[2])))
-    _p13_report("tier boundaries at every term count 4 to 8", tier_problems, tier_count)
-
-
-## For add and sub the tier comes from rule.n and max_term. Varying terms.size() with both held
-## fixed changes only the Length modifier (4 terms add 1 point, 5 to 8 terms score the same).
-func _p13_add_sub_grid(gen: RandomNumberGenerator) -> void:
-    var tier_problems: Array[String] = []
-    var length_problems: Array[String] = []
-    var cases := 0
-    var length_cases := 0
-    for rule_id in ["add", "sub"]:
-        for step in P13_GRID_STEPS:
-            for max_term in P13_GRID_MAX_TERMS:
-                var rule: Dictionary = {"id": rule_id, "n": step}
-                var tier: int = 1 if step <= 10 and max_term <= 500 else 5
-                var rest: int = (1 if max_term >= 100 else 0) + (1 if step >= 6 else 0)
-                var ratings: Array[int] = []
-                for count in range(4, 9):
-                    var terms: Array = _p13_terms(count, max_term, gen)
-                    cases += 1
-                    ratings.append(PuzzleBank.rubric_rating(terms, rule))
-                    var expected: int = tier + rest + (1 if count == 4 else 0)
-                    if ratings[count - 4] != expected:
-                        _p13_note(tier_problems, "%s n=%d max_term=%d terms=%d: expected %d, got %d" % [rule_id, step, max_term, count, expected, ratings[count - 4]])
-                length_cases += 1
-                var same_tail: bool = ratings[1] == ratings[2] and ratings[2] == ratings[3] and ratings[3] == ratings[4]
-                if not same_tail or ratings[0] != ratings[1] + 1:
-                    _p13_note(length_problems, "%s n=%d max_term=%d: ratings for 4 to 8 terms were %s" % [rule_id, step, max_term, str(ratings)])
-    _p13_report("add/sub tier uses rule.n and max_term at every term count", tier_problems, cases)
-    _p13_report("add/sub: term count changes only the Length modifier", length_problems, length_cases)
-
-
-func _p13_bad_terms_problems(gen: RandomNumberGenerator) -> Array[String]:
+## Each way an input can be invalid, built from a valid sequence with exactly one defect.
+## Every case must give -1 and leave its arguments unchanged. Returns [problems, case count].
+func _rv_invalid_problems(gen: RandomNumberGenerator) -> Array:
     var problems: Array[String] = []
-    var rule_index := 0
-    for count in [0, 1, 2, 3, 9, 10, 16]:
-        var short_terms: Array = []
-        for i in range(count):
-            short_terms.append(i + 1)
-        _p13_note(problems, _p13_invalid_problem("%d terms" % count, short_terms, _p13_make_rule(P3_RULE_IDS[count % P3_RULE_IDS.size()], gen)))
-    var bad_items: Array = [2.0, 1.5, "5", true, false, null, [1], {}, 1000001, -1000001, 9223372036854775807, -9223372036854775807]
-    for item in bad_items:
-        for count in [4, 8]:
-            for position in [0, count - 1]:
-                var terms: Array = _p13_terms(count, 50, gen)
-                terms[position] = item
-                var rule_id: String = P3_RULE_IDS[rule_index % P3_RULE_IDS.size()]
-                rule_index += 1
-                _p13_note(problems, _p13_invalid_problem("%d terms, item %s at %d" % [count, var_to_str(item), position], terms, _p13_make_rule(rule_id, gen)))
-    return problems
-
-
-func _p13_unknown_id_problems(gen: RandomNumberGenerator) -> Array[String]:
-    var problems: Array[String] = []
-    var terms: Array = _p13_terms(5, 20, gen)
-    var rules: Array = [
-        {}, {"id": ""}, {"id": "cubic", "n": 1}, {"id": "Add", "n": 1}, {"id": "ADD", "n": 1}, {"id": " add", "n": 1},
-        {"id": "add ", "n": 1}, {"id": "pow", "n": 2}, {"id": "mul_sub", "m": 2, "n": 1}, {"n": 1},
-        {"id": 5, "n": 1}, {"id": null, "n": 1}, {"id": 2.0, "n": 1}, {"id": true, "n": 1}, {"id": ["add"], "n": 1},
-    ]
-    for rule in rules:
-        _p13_note(problems, _p13_invalid_problem("rule %s" % var_to_str(rule), terms, rule))
-    return problems
-
-
-## Builds missing, extra, non-integer and out-of-range parameter cases for every rule that has parameters.
-func _p13_param_problems(gen: RandomNumberGenerator) -> Dictionary:
-    var result := {"missing parameter": [] as Array[String], "extra parameter": [] as Array[String], "non-integer parameter": [] as Array[String], "out-of-range parameter": [] as Array[String]}
-    var counts := {"missing parameter": 0, "extra parameter": 0, "non-integer parameter": 0, "out-of-range parameter": 0}
-    var terms: Array = _p13_terms(5, 30, gen)
-    var non_integers: Array = [2.0, 6.0, 3.5, "3", true, false, null, [], {}]
+    var total: int = 0
+    var seen_rules: Dictionary = {}
     for rule_id in P3_RULE_IDS:
+        var built: Dictionary = _p10_try_build(rule_id, gen, true)
+        while built.is_empty():
+            built = _p10_try_build(rule_id, gen, true)
+        var terms: Array = built["terms"]
+        var rule: Dictionary = built["rule"]
+        var cases: Array = []
+        # Number of terms.
+        for count in [0, 1, 2, 3, 9, 10]:
+            var sized: Dictionary = _rv_case(rule, built["start"], count)
+            if not sized.is_empty():
+                cases.append(["%d terms" % count, sized["terms"], rule])
+        # Bad item at the first and last position, for several kinds of bad item.
+        for item in [2.0, 1.5, "5", true, false, null, [1], {}, 1000001, -1000001, 9223372036854775807, -9223372036854775807]:
+            for position in [0, terms.size() - 1]:
+                var changed: Array = terms.duplicate()
+                changed[position] = item
+                cases.append(["item %s at %d" % [var_to_str(item), position], changed, rule])
+        # A term that breaks the rule, at every position, up by one and down by one.
+        for position in range(terms.size()):
+            for delta in [-1, 1]:
+                var shifted: Array = terms.duplicate()
+                shifted[position] = int(shifted[position]) + delta
+                if not _p10_expected_breaks(rule_id, rule, shifted).is_empty():
+                    cases.append(["term %d changed by %d" % [position, delta], shifted, rule])
+        # Rule id.
+        for bad_id in ["", "cubic", "Add", "ADD", " add", "add ", "pow", "mul_sub", 5, null, 2.0, true, ["add"]]:
+            var renamed: Dictionary = rule.duplicate()
+            renamed["id"] = bad_id
+            if not (bad_id is String and PuzzleBank.RULES.has(bad_id) and bad_id == rule_id):
+                cases.append(["id %s" % var_to_str(bad_id), terms, renamed])
+        var no_id: Dictionary = rule.duplicate()
+        no_id.erase("id")
+        cases.append(["no id", terms, no_id])
+        cases.append(["empty rule", terms, {}])
+        # Parameters.
         var minimums: Dictionary = P3_PARAM_MINIMUMS[rule_id]
-        var valid: Dictionary = _p13_make_rule(rule_id, gen)
         for param_name in minimums.keys():
-            var missing: Dictionary = valid.duplicate()
+            var missing: Dictionary = rule.duplicate()
             missing.erase(param_name)
-            counts["missing parameter"] += 1
-            _p13_note(result["missing parameter"], _p13_invalid_problem("%s without %s" % [rule_id, param_name], terms, missing))
-            for value in non_integers:
-                var changed: Dictionary = valid.duplicate()
-                changed[param_name] = value
-                counts["non-integer parameter"] += 1
-                _p13_note(result["non-integer parameter"], _p13_invalid_problem("%s %s=%s" % [rule_id, param_name, var_to_str(value)], terms, changed))
-            var minimum: int = int(minimums[param_name])
-            for value in [minimum - 1, 0, -1, -1000, P13_MAX_PARAM + 1, 2 * P13_MAX_PARAM, 1000000]:
-                if value >= minimum and value <= P13_MAX_PARAM:
+            cases.append(["missing %s" % param_name, terms, missing])
+            for value in [2.0, 6.0, 3.5, "3", true, false, null, [], {}]:
+                var wrong_type: Dictionary = rule.duplicate()
+                wrong_type[param_name] = value
+                cases.append(["%s=%s" % [param_name, var_to_str(value)], terms, wrong_type])
+            var minimum: int = minimums[param_name]
+            for value in [minimum - 1, 0, -1, -1000, PuzzleBank.MAX_PARAM + 1, 2 * PuzzleBank.MAX_PARAM, 1000000]:
+                if value >= minimum and value <= PuzzleBank.MAX_PARAM:
                     continue
-                var out_of_range: Dictionary = valid.duplicate()
+                # The terms follow the out-of-range parameter, so the range check is the only defect.
+                var out_of_range: Dictionary = rule.duplicate()
                 out_of_range[param_name] = value
-                counts["out-of-range parameter"] += 1
-                _p13_note(result["out-of-range parameter"], _p13_invalid_problem("%s %s=%d" % [rule_id, param_name, value], terms, out_of_range))
-        for key in P13_EXTRA_KEYS:
+                var following: Dictionary = {}
+                if not (rule_id == "div" and value == 0):
+                    following = _rv_case(out_of_range, built["start"], terms.size())
+                cases.append(["%s=%d out of range" % [param_name, value], following["terms"] if not following.is_empty() else terms, out_of_range])
+        for key in ["n", "m", "x", "y", "first", "delta", "extra", "N", "z"]:
             if minimums.has(key):
                 continue
             for value in [1, 2.0, "1", null]:
-                var extra: Dictionary = valid.duplicate()
+                var extra: Dictionary = rule.duplicate()
                 extra[key] = value
-                counts["extra parameter"] += 1
-                _p13_note(result["extra parameter"], _p13_invalid_problem("%s with extra %s=%s" % [rule_id, key, var_to_str(value)], terms, extra))
-    result["counts"] = counts
-    return result
+                cases.append(["extra %s=%s" % [key, var_to_str(value)], terms, extra])
+        for entry in cases:
+            var before: String = var_to_str([entry[1], entry[2]])
+            var actual: int = PuzzleBank.rubric_rating(entry[1], entry[2])
+            total += 1
+            seen_rules[rule_id] = true
+            if actual != -1:
+                _rv_note(problems, "%s: %s gave %d instead of -1" % [rule_id, entry[0], actual])
+            elif var_to_str([entry[1], entry[2]]) != before:
+                _rv_note(problems, "%s: %s changed its arguments" % [rule_id, entry[0]])
+    if seen_rules.size() != P3_RULE_IDS.size():
+        problems.append("only %d of %d rule ids covered" % [seen_rules.size(), P3_RULE_IDS.size()])
+    return [problems, total]
 
 
+## Property 13 (v2): rating bounds, exact decomposition, and -1 for invalid input.
+## **Validates: Requirements 2.8, 2.15, 2.16, 2.17**
 func test_property_13_rubric_bounds() -> void:
     var started: int = Time.get_ticks_msec()
-    var gen := RandomNumberGenerator.new()
+    var gen: RandomNumberGenerator = RandomNumberGenerator.new()
     gen.seed = TEST_SEED + 13
-    _p13_random_valid(gen)
-    _p13_literal_and_tier_checks(gen)
-    _p13_add_sub_grid(gen)
-    var bad_terms: Array[String] = _p13_bad_terms_problems(gen)
-    _p13_report("-1 for malformed terms", bad_terms, 7 + 12 * 4)
-    var unknown: Array[String] = _p13_unknown_id_problems(gen)
-    _p13_report("-1 for an unknown rule id", unknown, 15)
-    var param_results: Dictionary = _p13_param_problems(gen)
-    var counts: Dictionary = param_results["counts"]
-    for family in ["missing parameter", "extra parameter", "non-integer parameter", "out-of-range parameter"]:
-        var family_problems: Array[String] = param_results[family]
-        _p13_report("-1 for %s" % family, family_problems, int(counts[family]))
+    var stats: Dictionary = _rv_new_stats()
+    for rule_id in P3_RULE_IDS:
+        var rule_stats: Dictionary = _rv_new_stats()
+        var problems: Array[String] = []
+        var cases: Array = _rv_grid(rule_id)
+        cases.append_array(_rv_random_cases(rule_id, gen))
+        for case in cases:
+            _rv_note(problems, _rv_valid_problem(case, rule_stats))
+        _rv_report("Property 13 (v2) %s: rating equals tier base plus modifiers, 1 to 20, inside the band of its base" % rule_id, problems, int(rule_stats["cases"]))
+        check("Property 13 (v2) %s: at least %d valid inputs rated" % [rule_id, RV_MIN_CASES_PER_RULE], int(rule_stats["cases"]) >= RV_MIN_CASES_PER_RULE, "only %d" % int(rule_stats["cases"]))
+        stats["cases"] += rule_stats["cases"]
+        for key in ["bases", "ratings", "modifier_values"]:
+            for item in rule_stats[key].keys():
+                stats[key][item] = true
+    var all_bases: Array = stats["bases"].keys()
+    all_bases.sort()
+    check("Property 13 (v2) every tier base 1, 5, 9, 13 and 17 was generated", all_bases == [1, 5, 9, 13, 17], str(all_bases))
+    var all_ratings: Array = stats["ratings"].keys()
+    all_ratings.sort()
+    check("Property 13 (v2) every rating from 1 to 20 was generated", all_ratings == range(1, 21), str(all_ratings))
+    var missing_modifier_values: Array = []
+    for position in range(3):
+        for value in range(2):
+            if not stats["modifier_values"].has("%d:%d" % [position, value]):
+                missing_modifier_values.append("%d:%d" % [position, value])
+    check("Property 13 (v2) each modifier was generated both as 0 and as 1", missing_modifier_values.is_empty(), str(missing_modifier_values))
+    var invalid: Array = _rv_invalid_problems(gen)
+    _rv_report("Property 13 (v2) -1 for invalid input: terms count and items, rule id, parameters, a broken term", invalid[0], int(invalid[1]))
     # Seeded repeatability: the same seed gives the same generated cases and ratings.
-    var first_gen := RandomNumberGenerator.new()
-    var second_gen := RandomNumberGenerator.new()
+    var first_gen: RandomNumberGenerator = RandomNumberGenerator.new()
+    var second_gen: RandomNumberGenerator = RandomNumberGenerator.new()
     first_gen.seed = TEST_SEED + 1300
     second_gen.seed = TEST_SEED + 1300
-    var same := true
-    for i in range(50):
-        var rule_id: String = P3_RULE_IDS[i % P3_RULE_IDS.size()]
-        var first_rule: Dictionary = _p13_make_rule(rule_id, first_gen)
-        var second_rule: Dictionary = _p13_make_rule(rule_id, second_gen)
-        var first_terms: Array = _p13_terms(5, _p13_pick_max_term(first_gen), first_gen)
-        var second_terms: Array = _p13_terms(5, _p13_pick_max_term(second_gen), second_gen)
-        if var_to_str([first_rule, first_terms]) != var_to_str([second_rule, second_terms]) or PuzzleBank.rubric_rating(first_terms, first_rule) != PuzzleBank.rubric_rating(second_terms, second_rule):
+    var same: bool = true
+    for rule_id in P3_RULE_IDS:
+        var first_cases: Array = _rv_random_cases(rule_id, first_gen)
+        var second_cases: Array = _rv_random_cases(rule_id, second_gen)
+        if var_to_str(first_cases) != var_to_str(second_cases):
             same = false
-    check("Property 13 seeded generation and ratings repeat (50 cases)", same)
-    print("Property 13 elapsed %d ms" % (Time.get_ticks_msec() - started))
+    check("Property 13 (v2) seeded generation repeats", same)
+    print("Property 13 (v2) valid inputs %d, elapsed %d ms" % [stats["cases"], Time.get_ticks_msec() - started])
 
 
-## Property 14: rubric rating does not fall when parameters or magnitudes grow, at a constant
-## number of displayed terms.
-## Both sides of every comparison share the rule id and terms.size(), so the Length modifier is
-## identical on both sides. The generated terms need not follow the rule, because rubric_rating
-## reads only their sizes. The property is the relation rating(large) >= rating(small). Expected
-## ratings come from the Property 13 reference rubric (written from the design tables, not from
-## the RUBRIC_* constants) and from hand-computed literal pairs.
-## **Validates: Requirements 2.10**
-const P14_MIN_COUNT: int = 4
-const P14_MAX_COUNT: int = 8
-const P14_RANDOM_PER_RULE: int = 150
-const P14_REPEAT_PER_RULE: int = 30
-const P14_PARAM_EXTRA_VALUES: Array[int] = [13, 20, 50, 99, 100, 101, 500, 999, 1000]
-const P14_PARAM_MAX_TERMS: Array[int] = [0, 99, 100, 499, 500, 501, 1000000]
-const P14_OTHER_PICKS: Array[int] = [1, 5, 6, 9, 10, 1000]
-const P14_COMBO_PICKS: Array[int] = [1, 2, 6, 9, 10, 1000]
-const P14_MAX_TERM_VALUES: Array[int] = [0, 1, 99, 100, 101, 498, 499, 500, 501, 502, 1000, 5000, 999999, 1000000]
-const P14_MIN_PARAM_COMPARISONS: int = 5000
-const P14_MIN_TERM_COMPARISONS: int = 500
-const P14_MIN_TOTAL_STRICT: int = 1000
-const P14_MIN_LITERAL_STRICT: int = 10
+## Property 14 (v2): the tier base and the Large answer modifier never fall in the stated directions.
+## The statement is limited to exactly these comparisons, and every comparison below checks its premises
+## with the test-local reference before it looks at the production rating:
+## 1. one parameter raised (add and sub: the old and new n both round or both not round), or t[0] of
+##    square or cube raised, or add and sub with the same n and a larger max_term, with equal Messy,
+##    Large and Non-round values on both sides: the rating does not fall.
+## 2. equal tier base, Messy and Non-round, and abs(next) not smaller: the rating does not fall.
+## 3. a canonical fibonacci, square or cube start does not rate higher than a non-canonical start of the
+##    same rule id, at equal Large and Non-round values (Messy is always 0 for these rules).
+## Falls outside these premises exist by design and are tested as literal examples (Requirement 2.18).
+## **Validates: Requirements 2.15, 2.16, 2.17, 2.18**
+func _rv_new_pair_stats() -> Dictionary:
+    return {"eligible": 0, "strict": 0, "excluded": 0, "falls_when_excluded": 0, "problems": [] as Array[String]}
 
 
-## Reference rating: tier base plus modifiers, from the Property 13 reference helpers.
-func _p14_ref_rating(terms: Array, rule: Dictionary) -> int:
-    var max_term: int = _p13_max_term(terms)
-    return _p13_ref_tier(rule["id"], rule, max_term) + _p13_ref_modifier_total(rule, max_term, terms.size())
-
-
-func _p14_new_stats() -> Dictionary:
+## Cached production rating and reference modifiers for one case.
+func _rv_entry(case: Dictionary) -> Dictionary:
     return {
-        "comparisons": 0,
-        "strict": 0,
-        "relation": [] as Array[String],
-        "reference": [] as Array[String],
-        "immutable": [] as Array[String],
-        "trace": [],
+        "case": case,
+        "rating": PuzzleBank.rubric_rating(case["terms"], case["rule"]),
+        "modifiers": var_to_str(_rv_modifiers(case["rule"], case["next"])),
+        "max_term": _rv_max_term(case["terms"]),
     }
 
 
-## Records one (small, large) comparison. `small` and `large` are the varied values, for messages.
-func _p14_record(stats: Dictionary, context: String, small: int, large: int, small_actual: int, large_actual: int, small_ref: int, large_ref: int) -> void:
-    stats["comparisons"] += 1
-    if small_actual < 1 or large_actual < 1 or large_actual < small_actual:
-        _p13_note(stats["relation"], "%s: %d -> %d gave ratings %d -> %d" % [context, small, large, small_actual, large_actual])
-    if small_actual != small_ref or large_actual != large_ref or large_ref < small_ref:
-        _p13_note(stats["reference"], "%s: %d -> %d gave %d -> %d, reference %d -> %d" % [context, small, large, small_actual, large_actual, small_ref, large_ref])
-    if large_actual > small_actual:
+## Compares `low` and `high` (the second has the raised parameter, root or max_term).
+func _rv_compare_raised(stats: Dictionary, context: String, low: Dictionary, high: Dictionary, round_flag_matters: bool) -> void:
+    var eligible: bool = low["modifiers"] == high["modifiers"]
+    if eligible and round_flag_matters:
+        eligible = (int(low["case"]["rule"]["n"]) % 10 == 0) == (int(high["case"]["rule"]["n"]) % 10 == 0)
+    if not eligible:
+        stats["excluded"] += 1
+        if int(high["rating"]) < int(low["rating"]):
+            stats["falls_when_excluded"] += 1
+        return
+    stats["eligible"] += 1
+    if int(high["rating"]) > int(low["rating"]):
         stats["strict"] += 1
+    elif int(high["rating"]) < int(low["rating"]):
+        _rv_note(stats["problems"], "%s: rating fell from %d to %d (%s then %s)" % [context, low["rating"], high["rating"], var_to_str(low["case"]["rule"]), var_to_str(high["case"]["rule"])])
 
 
-## Parameter values from `minimum` up to the allowed maximum, in ascending order.
-func _p14_param_values(minimum: int) -> Array[int]:
-    var values: Array[int] = []
-    for value in range(minimum, 13):
-        values.append(value)
-    for value in P14_PARAM_EXTRA_VALUES:
-        if value >= minimum and value <= P13_MAX_PARAM:
-            values.append(value)
-    return values
+func _rv_compare_all(stats: Dictionary, context: String, entries: Array, round_flag_matters: bool) -> void:
+    for i in range(entries.size()):
+        for j in range(i + 1, entries.size()):
+            _rv_compare_raised(stats, context, entries[i], entries[j], round_flag_matters)
 
 
-func _p14_picks(minimum: int, picks: Array[int]) -> Array[int]:
-    var values: Array[int] = []
-    for pick in picks:
-        var value: int = clampi(pick, minimum, P13_MAX_PARAM)
-        if not values.has(value):
-            values.append(value)
-    return values
-
-
-## Every combination of values for the parameters of a rule, leaving out `skip_param`.
-func _p14_combos(minimums: Dictionary, skip_param: String, picks: Array[int]) -> Array:
+## Other parameters of the rule, crossed over RV_PAIR_PICKS, for a sweep of `varied`.
+func _rv_other_combos(minimums: Dictionary, varied: String) -> Array:
     var combos: Array = [{}]
     for param_name in minimums.keys():
-        if param_name == skip_param:
+        if param_name == varied:
             continue
-        var expanded: Array = []
+        var grown: Array = []
         for combo in combos:
-            for value in _p14_picks(int(minimums[param_name]), picks):
-                var extended: Dictionary = combo.duplicate()
-                extended[param_name] = value
-                expanded.append(extended)
-        combos = expanded
+            for value in RV_PAIR_PICKS:
+                if value >= int(minimums[param_name]):
+                    var copy: Dictionary = combo.duplicate()
+                    copy[param_name] = value
+                    grown.append(copy)
+        combos = grown
     return combos
 
 
-## Copy of `terms` in which the largest absolute term is replaced by `new_max` with a random sign.
-func _p14_replace_max(terms: Array, new_max: int, gen: RandomNumberGenerator) -> Array:
-    var replaced: Array = terms.duplicate()
-    var index: int = 0
-    for i in range(replaced.size()):
-        if absi(int(replaced[i])) > absi(int(replaced[index])):
-            index = i
-    replaced[index] = -new_max if gen.randi_range(0, 1) == 1 else new_max
-    return replaced
-
-
-## A value at least `current` and at most `limit`: equal, a little larger, or anywhere above.
-func _p14_pick_larger(current: int, limit: int, gen: RandomNumberGenerator) -> int:
-    match gen.randi_range(0, 4):
-        0:
-            return current
-        1:
-            return mini(current + 1, limit)
-        2:
-            return mini(current + gen.randi_range(0, 20), limit)
-        3:
-            return gen.randi_range(current, limit)
-    return limit
-
-
-## Raises one parameter from its minimum through its whole allowed range, for every count of terms.
-func _p14_parameter_sweep(rule_id: String, gen: RandomNumberGenerator) -> Dictionary:
-    var stats: Dictionary = _p14_new_stats()
+## Part 1, one parameter raised (every rule id that has parameters except div, which is below).
+func _rv_raise_parameter(rule_id: String, stats: Dictionary) -> void:
     var minimums: Dictionary = P3_PARAM_MINIMUMS[rule_id]
+    var starts: Array = [-60, 0, 1, 5, 99, 380, 480] if rule_id == "add" or rule_id == "sub" else ([-2, 0, 1, 3] if rule_id == "mul" else [0, 1, 7])
+    var counts: Array = [4, 5, 8] if minimums.size() == 1 else [5, 8]
     for varied in minimums.keys():
-        var values: Array[int] = _p14_param_values(int(minimums[varied]))
-        for others in _p14_combos(minimums, varied, P14_OTHER_PICKS):
-            for count in range(P14_MIN_COUNT, P14_MAX_COUNT + 1):
-                for max_term in P14_PARAM_MAX_TERMS:
-                    var terms: Array = _p13_terms(count, max_term, gen)
-                    var actual: Array[int] = []
-                    var expected: Array[int] = []
-                    for value in values:
-                        var rule: Dictionary = others.duplicate()
+        for other in _rv_other_combos(minimums, varied):
+            for start in starts:
+                for count in counts:
+                    var entries: Array = []
+                    for value in RV_PARAM_PICKS:
+                        if value < int(minimums[varied]):
+                            continue
+                        var rule: Dictionary = other.duplicate()
                         rule["id"] = rule_id
                         rule[varied] = value
-                        actual.append(PuzzleBank.rubric_rating(terms, rule))
-                        expected.append(_p14_ref_rating(terms, rule))
-                    var context: String = "%s raising %s, others %s, %d terms, max_term %d" % [rule_id, varied, var_to_str(others), count, max_term]
-                    for small in range(values.size()):
-                        for large in range(small, values.size()):
-                            _p14_record(stats, context, values[small], values[large], actual[small], actual[large], expected[small], expected[large])
-    return stats
+                        var case: Dictionary = _rv_case(rule, [start], count)
+                        if not case.is_empty():
+                            entries.append(_rv_entry(case))
+                    _rv_compare_all(stats, "%s raise %s from %d, %d terms" % [rule_id, varied, start, count], entries, rule_id == "add" or rule_id == "sub")
 
 
-## Replaces the largest absolute term by a larger or equal one, across thresholds and term counts.
-func _p14_max_term_sweep(rule_id: String, gen: RandomNumberGenerator) -> Dictionary:
-    var stats: Dictionary = _p14_new_stats()
-    var minimums: Dictionary = P3_PARAM_MINIMUMS[rule_id]
-    for params in _p14_combos(minimums, "", P14_COMBO_PICKS):
-        var rule: Dictionary = params.duplicate()
-        rule["id"] = rule_id
-        for count in range(P14_MIN_COUNT, P14_MAX_COUNT + 1):
-            for small in range(P14_MAX_TERM_VALUES.size()):
-                var small_terms: Array = _p13_terms(count, P14_MAX_TERM_VALUES[small], gen)
-                var small_actual: int = PuzzleBank.rubric_rating(small_terms, rule)
-                var small_ref: int = _p14_ref_rating(small_terms, rule)
-                var context: String = "%s raising max_term, rule %s, terms %s" % [rule_id, var_to_str(rule), str(small_terms)]
-                for large in range(small, P14_MAX_TERM_VALUES.size()):
-                    var large_terms: Array = _p14_replace_max(small_terms, P14_MAX_TERM_VALUES[large], gen)
-                    _p14_record(stats, context, P14_MAX_TERM_VALUES[small], P14_MAX_TERM_VALUES[large], small_actual, PuzzleBank.rubric_rating(large_terms, rule), small_ref, _p14_ref_rating(large_terms, rule))
-    return stats
+## Part 1 for div: the seed is a multiple of every n^count in the group, so the terms stay exact.
+func _rv_raise_div(stats: Dictionary) -> void:
+    for group in [[2, 4, 8], [3, 9]]:
+        var top: int = group[group.size() - 1]
+        for count in [4, 5, 6]:
+            var power: int = _p10_pow_capped(top, count, PuzzleBank.MAX_ABS_VALUE)
+            if power > PuzzleBank.MAX_ABS_VALUE:
+                continue
+            for multiple in [-9, -2, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13]:
+                var entries: Array = []
+                for value in group:
+                    var case: Dictionary = _rv_case({"id": "div", "n": value}, [multiple * power], count)
+                    if not case.is_empty():
+                        entries.append(_rv_entry(case))
+                _rv_compare_all(stats, "div raise n, %d terms, seed %d" % [count, multiple * power], entries, false)
 
 
-## Compares one random pair. Also checks the inputs are unchanged and the ratings repeat.
-func _p14_random_compare(stats: Dictionary, context: String, small: int, large: int, small_terms: Array, small_rule: Dictionary, large_terms: Array, large_rule: Dictionary) -> void:
-    var before: String = var_to_str([small_terms, small_rule, large_terms, large_rule])
-    var small_actual: int = PuzzleBank.rubric_rating(small_terms, small_rule)
-    var large_actual: int = PuzzleBank.rubric_rating(large_terms, large_rule)
-    if PuzzleBank.rubric_rating(small_terms, small_rule) != small_actual or PuzzleBank.rubric_rating(large_terms, large_rule) != large_actual:
-        _p13_note(stats["immutable"], "%s: a repeated call gave a different rating" % context)
-    if var_to_str([small_terms, small_rule, large_terms, large_rule]) != before:
-        _p13_note(stats["immutable"], "%s: rubric_rating changed its arguments" % context)
-    _p14_record(stats, context, small, large, small_actual, large_actual, _p14_ref_rating(small_terms, small_rule), _p14_ref_rating(large_terms, large_rule))
-    stats["trace"].append([small_terms, small_rule, large_terms, large_rule, small_actual, large_actual])
+## Part 1 for square and cube: t[0] raised to a larger perfect power.
+func _rv_raise_root(rule_id: String, stats: Dictionary) -> void:
+    var roots: Array = RV_SQUARE_ROOTS if rule_id == "square" else RV_ROOTS
+    for count in [4, 5, 8]:
+        var entries: Array = []
+        for root in roots:
+            var case: Dictionary = _rv_case({"id": rule_id}, [root], count)
+            if not case.is_empty():
+                entries.append(_rv_entry(case))
+        _rv_compare_all(stats, "%s raise t[0], %d terms" % [rule_id, count], entries, false)
 
 
-## Random rules and terms: raises the largest term, and one random parameter when the rule has any.
-func _p14_random_pairs(rule_id: String, gen: RandomNumberGenerator, per_kind: int) -> Dictionary:
-    var stats: Dictionary = _p14_new_stats()
-    var param_names: Array = P3_PARAM_MINIMUMS[rule_id].keys()
-    for i in range(per_kind):
-        var count: int = gen.randi_range(P14_MIN_COUNT, P14_MAX_COUNT)
-        var rule: Dictionary = _p13_make_rule(rule_id, gen)
-        var terms: Array = _p13_terms(count, _p13_pick_max_term(gen), gen)
-        var larger_max: int = _p14_pick_larger(_p13_max_term(terms), P13_MAX_ABS, gen)
-        var raised_terms: Array = _p14_replace_max(terms, larger_max, gen)
-        _p14_random_compare(stats, "%s random max_term, %d terms" % [rule_id, count], _p13_max_term(terms), larger_max, terms, rule, raised_terms, rule)
-        if param_names.is_empty():
+## Part 1 for add and sub: same n, larger max_term. Entries are ordered by max_term first.
+func _rv_raise_max_term(rule_id: String, stats: Dictionary) -> void:
+    for step in RV_PARAM_PICKS:
+        for count in [4, 5, 8]:
+            var entries: Array = []
+            for start in RV_STARTS_ADD:
+                var case: Dictionary = _rv_case({"id": rule_id, "n": step}, [start], count)
+                if not case.is_empty():
+                    entries.append(_rv_entry(case))
+            for i in range(entries.size()):
+                for j in range(entries.size()):
+                    if int(entries[j]["max_term"]) > int(entries[i]["max_term"]):
+                        _rv_compare_raised(stats, "%s n=%d larger max_term, %d terms" % [rule_id, step, count], entries[i], entries[j], false)
+
+
+## Parts 2 and 3 over one rule id's pool. Groups are formed with the reference, ratings are production.
+func _rv_answer_size_and_canonical(rule_id: String, cases: Array, stats: Dictionary) -> void:
+    var size_groups: Dictionary = {}
+    var canonical_groups: Dictionary = {}
+    for case in cases:
+        var terms: Array = case["terms"]
+        var rule: Dictionary = case["rule"]
+        var next: int = case["next"]
+        var rating: int = PuzzleBank.rubric_rating(terms, rule)
+        var modifiers: Array = _rv_modifiers(rule, next)
+        var key: String = "%d|%d|%d|%d" % [terms.size(), _rv_base(rule, terms, next), modifiers[0], modifiers[2]]
+        if not size_groups.has(key):
+            size_groups[key] = []
+        size_groups[key].append([absi(next), rating])
+        if rule_id == "fibonacci" or rule_id == "square" or rule_id == "cube":
+            var canonical_key: String = "%d|%d|%d" % [terms.size(), modifiers[1], modifiers[2]]
+            if not canonical_groups.has(canonical_key):
+                canonical_groups[canonical_key] = {"canonical": [], "other": []}
+            canonical_groups[canonical_key]["canonical" if _rv_canonical(rule_id, terms) else "other"].append(rating)
+    for key in size_groups.keys():
+        var members: Array = size_groups[key]
+        members.sort()
+        stats["size_groups"] += 1
+        for index in range(1, members.size()):
+            stats["size_pairs"] += 1
+            if int(members[index][1]) < int(members[index - 1][1]):
+                _rv_note(stats["problems"], "%s group %s: abs(next) %d rated %d but abs(next) %d rated %d" % [rule_id, key, members[index - 1][0], members[index - 1][1], members[index][0], members[index][1]])
+            if int(members[index][0]) == int(members[index - 1][0]) and int(members[index][1]) != int(members[index - 1][1]):
+                _rv_note(stats["problems"], "%s group %s: equal abs(next) %d rated differently" % [rule_id, key, members[index][0]])
+            if int(members[index][1]) > int(members[index - 1][1]):
+                stats["size_rises"] += 1
+    for key in canonical_groups.keys():
+        var group: Dictionary = canonical_groups[key]
+        if group["canonical"].is_empty() or group["other"].is_empty():
             continue
-        var varied: String = param_names[gen.randi_range(0, param_names.size() - 1)]
-        var raised_rule: Dictionary = rule.duplicate()
-        raised_rule[varied] = _p14_pick_larger(int(rule[varied]), P13_MAX_PARAM, gen)
-        _p14_random_compare(stats, "%s random %s, %d terms" % [rule_id, varied, count], int(rule[varied]), int(raised_rule[varied]), terms, rule, terms, raised_rule)
-    return stats
-
-
-## Hand-computed pairs: [label, small terms, small rule, large terms, large rule, small d, large d].
-func _p14_literal_pairs() -> Array:
-    return [
-        ["add n 5 to 6", [1, 2, 3, 4, 5], {"id": "add", "n": 5}, [1, 2, 3, 4, 5], {"id": "add", "n": 6}, 1, 2],
-        ["add n 3 to 3", [1, 2, 3, 4, 5], {"id": "add", "n": 3}, [1, 2, 3, 4, 5], {"id": "add", "n": 3}, 1, 1],
-        ["add n 10 to 11", [10, 20, 30, 40, 50], {"id": "add", "n": 10}, [10, 20, 30, 40, 50], {"id": "add", "n": 11}, 2, 6],
-        ["add max_term 99 to 100", [1, 2, 3, 99, 5], {"id": "add", "n": 2}, [1, 2, 3, 100, 5], {"id": "add", "n": 2}, 1, 2],
-        ["add max_term 499 to 500", [2, 4, 6, 8, 499], {"id": "add", "n": 2}, [2, 4, 6, 8, 500], {"id": "add", "n": 2}, 2, 2],
-        ["add max_term 500 to 501", [2, 4, 6, 8, 500], {"id": "add", "n": 2}, [2, 4, 6, 8, 501], {"id": "add", "n": 2}, 2, 6],
-        ["sub max_term 100 to 501", [100, 90, 80, 70, 60], {"id": "sub", "n": 10}, [501, 90, 80, 70, 60], {"id": "sub", "n": 10}, 3, 7],
-        ["mul n 3 to 4", [1, 2, 3, 4, 5], {"id": "mul", "n": 3}, [1, 2, 3, 4, 5], {"id": "mul", "n": 4}, 5, 9],
-        ["div n 5 to 6, 4 terms", [1, 2, 3, 4], {"id": "div", "n": 5}, [1, 2, 3, 4], {"id": "div", "n": 6}, 10, 11],
-        ["square max_term 125 replaces 25, 4 terms", [4, 9, 16, 25], {"id": "square"}, [4, 9, 16, 125], {"id": "square"}, 10, 11],
-        ["cube max_term 99 to 100", [1, 2, 3, 4, 99], {"id": "cube"}, [1, 2, 3, 4, 100], {"id": "cube"}, 13, 14],
-        ["fibonacci max_term 0 to 1000000", [0, 0, 0, 0, 0], {"id": "fibonacci"}, [0, 0, 0, 0, 1000000], {"id": "fibonacci"}, 9, 10],
-        ["mul_add n 9 to 10", [1, 2, 3, 4, 5], {"id": "mul_add", "m": 2, "n": 9}, [1, 2, 3, 4, 5], {"id": "mul_add", "m": 2, "n": 10}, 14, 18],
-        ["mul_add m 2 to 3", [1, 2, 3, 4, 5], {"id": "mul_add", "m": 2, "n": 1}, [1, 2, 3, 4, 5], {"id": "mul_add", "m": 3, "n": 1}, 13, 17],
-        ["alt_add x 9 to 10", [1, 2, 3, 4, 5], {"id": "alt_add", "x": 9, "y": 1}, [1, 2, 3, 4, 5], {"id": "alt_add", "x": 10, "y": 1}, 14, 18],
-        ["alt_add y 9 to 10", [1, 2, 3, 4, 5], {"id": "alt_add", "x": 1, "y": 9}, [1, 2, 3, 4, 5], {"id": "alt_add", "x": 1, "y": 10}, 14, 18],
-        ["growing_add first 5 to 6", [1, 2, 3, 4, 5], {"id": "growing_add", "first": 5, "delta": 1}, [1, 2, 3, 4, 5], {"id": "growing_add", "first": 6, "delta": 1}, 17, 18],
-    ]
-
-
-func _p14_literal_checks() -> void:
-    var problems: Array[String] = []
-    var strict_expected: int = 0
-    var strict_actual: int = 0
-    var pairs: Array = _p14_literal_pairs()
-    for entry in pairs:
-        var small_actual: int = PuzzleBank.rubric_rating(entry[1], entry[2])
-        var large_actual: int = PuzzleBank.rubric_rating(entry[3], entry[4])
-        if small_actual != int(entry[5]) or large_actual != int(entry[6]):
-            _p13_note(problems, "%s: expected %d -> %d, got %d -> %d" % [entry[0], int(entry[5]), int(entry[6]), small_actual, large_actual])
-        if large_actual < small_actual:
-            _p13_note(problems, "%s: rating fell from %d to %d" % [entry[0], small_actual, large_actual])
-        if int(entry[6]) > int(entry[5]):
-            strict_expected += 1
-        if large_actual > small_actual:
-            strict_actual += 1
-    if strict_actual != strict_expected or strict_expected < P14_MIN_LITERAL_STRICT:
-        _p13_note(problems, "strictly increasing pairs: %d actual, %d expected, at least %d required" % [strict_actual, strict_expected, P14_MIN_LITERAL_STRICT])
-    _p14_report("hand-computed pairs", problems, pairs.size())
-
-
-func _p14_report(family: String, problems: Array[String], cases: int) -> void:
-    check("Property 14 %s (%d cases)" % [family, cases], problems.is_empty(), "; ".join(problems))
-
-
-## Runs the random pairs for every rule on two generators with one seed and compares them.
-func _p14_repeatability_checks() -> void:
-    var first_gen := RandomNumberGenerator.new()
-    var second_gen := RandomNumberGenerator.new()
-    first_gen.seed = TEST_SEED + 1400
-    second_gen.seed = TEST_SEED + 1400
-    var first_trace: Array = []
-    var second_trace: Array = []
-    for rule_id in P3_RULE_IDS:
-        first_trace.append_array(_p14_random_pairs(rule_id, first_gen, P14_REPEAT_PER_RULE)["trace"])
-        second_trace.append_array(_p14_random_pairs(rule_id, second_gen, P14_REPEAT_PER_RULE)["trace"])
-    check("Property 14 seeded generation and ratings repeat (%d comparisons)" % first_trace.size(), not first_trace.is_empty() and var_to_str(first_trace) == var_to_str(second_trace))
+        stats["canonical_groups"] += 1
+        if int(group["canonical"].max()) > int(group["other"].min()):
+            _rv_note(stats["problems"], "%s group %s: a canonical start rated %d, above a non-canonical %d" % [rule_id, key, group["canonical"].max(), group["other"].min()])
 
 
 func test_property_14_rubric_monotonicity() -> void:
     var started: int = Time.get_ticks_msec()
-    var gen := RandomNumberGenerator.new()
+    var gen: RandomNumberGenerator = RandomNumberGenerator.new()
     gen.seed = TEST_SEED + 14
-    _p14_literal_checks()
-    var total_comparisons: int = 0
-    var total_strict: int = 0
     for rule_id in P3_RULE_IDS:
-        var has_params: bool = not (P3_PARAM_MINIMUMS[rule_id] as Dictionary).is_empty()
-        var param_stats: Dictionary = _p14_parameter_sweep(rule_id, gen)
-        var term_stats: Dictionary = _p14_max_term_sweep(rule_id, gen)
-        var random_stats: Dictionary = _p14_random_pairs(rule_id, gen, P14_RANDOM_PER_RULE)
-        var all_stats: Array = [param_stats, term_stats, random_stats]
-        var comparisons: int = 0
-        var reference_problems: Array[String] = []
-        var immutable_problems: Array[String] = []
-        for stats in all_stats:
-            comparisons += int(stats["comparisons"])
-            total_strict += int(stats["strict"])
-            reference_problems.append_array(stats["reference"])
-            immutable_problems.append_array(stats["immutable"])
-        total_comparisons += comparisons
-        if has_params:
-            _p14_report("%s: raising a parameter never lowers the rating" % rule_id, param_stats["relation"], int(param_stats["comparisons"]))
-        _p14_report("%s: raising the largest term never lowers the rating" % rule_id, term_stats["relation"], int(term_stats["comparisons"]))
-        _p14_report("%s: random pairs never lower the rating" % rule_id, random_stats["relation"], int(random_stats["comparisons"]))
-        _p14_report("%s: sweep and random ratings equal the reference rubric" % rule_id, reference_problems, comparisons)
-        _p14_report("%s: arguments unchanged and ratings repeat" % rule_id, immutable_problems, int(random_stats["comparisons"]))
-        var vacuity: Array[String] = []
-        if has_params and int(param_stats["comparisons"]) < P14_MIN_PARAM_COMPARISONS:
-            vacuity.append("only %d parameter comparisons" % int(param_stats["comparisons"]))
-        if has_params and int(param_stats["strict"]) < 1:
-            vacuity.append("no parameter comparison raised the rating")
-        if int(term_stats["comparisons"]) < P14_MIN_TERM_COMPARISONS:
-            vacuity.append("only %d max_term comparisons" % int(term_stats["comparisons"]))
-        if int(term_stats["strict"]) < 1:
-            vacuity.append("no max_term comparison raised the rating")
-        if int(random_stats["comparisons"]) < P14_RANDOM_PER_RULE * (2 if has_params else 1):
-            vacuity.append("only %d random comparisons" % int(random_stats["comparisons"]))
-        if int(random_stats["strict"]) < 1:
-            vacuity.append("no random comparison raised the rating")
-        _p14_report("%s: comparisons are enough and some are strictly increasing" % rule_id, vacuity, comparisons)
-    var totals: Array[String] = []
-    if total_strict < P14_MIN_TOTAL_STRICT:
-        totals.append("only %d strictly increasing comparisons, at least %d required" % [total_strict, P14_MIN_TOTAL_STRICT])
-    _p14_report("total strictly increasing comparisons (of %d)" % total_comparisons, totals, total_strict)
-    _p14_repeatability_checks()
-    print("Property 14 comparisons %d, strictly increasing %d, elapsed %d ms" % [total_comparisons, total_strict, Time.get_ticks_msec() - started])
-
-
-## Property 15: the number of displayed terms affects only the Length modifier.
-## For one rule, one set of parameters and one max_term, a 4-term array is rated exactly 1 higher
-## than an array with 5, 6, 7 or 8 terms, and the 5, 6, 7 and 8-term arrays are rated the same.
-## Only terms.size() varies. Terms are appended with absolute values at most max_term, so
-## max_term and every threshold stay the same. Expected values come from the Property 13
-## reference rubric (written from the design tables) and from hand-computed literal cases.
-## rule.n and the other rule parameters are parameters. They never change with the term count.
-## **Validates: Requirements 2.10**
-const P15_BASE_COUNT: int = 4
-const P15_MAX_COUNT: int = 8
-const P15_RANDOM_PER_RULE: int = 300
-const P15_REPEAT_PER_RULE: int = 30
-const P15_PARAM_PICKS: Array[int] = [1, 2, 3, 4, 5, 6, 9, 10, 11, 50, 500, 1000]
-const P15_MAX_TERM_PICKS: Array[int] = [0, 1, 2, 99, 100, 101, 498, 499, 500, 501, 502, 1000, 999999, 1000000]
-const P15_EXTENSION_KINDS: int = 5
-const P15_MIN_PER_COUNT: int = 300
-const P15_MIN_TOTAL_DIFF_ONE: int = 40000
-const P15_MIN_LITERAL_CASES: int = 25
-const P15_TIERS_PER_RULE := {
-    "add": [1, 5],
-    "sub": [1, 5],
-    "mul": [5, 9],
-    "div": [5, 9],
-    "square": [9],
-    "cube": [13],
-    "fibonacci": [9],
-    "growing_add": [17],
-    "mul_add": [13, 17],
-    "alt_add": [13, 17],
-}
-
-
-## Reference rating from the Property 13 reference helpers (tier base plus modifiers).
-func _p15_ref_rating(terms: Array, rule: Dictionary) -> int:
-    var max_term: int = _p13_max_term(terms)
-    return _p13_ref_tier(rule["id"], rule, max_term) + _p13_ref_modifier_total(rule, max_term, terms.size())
-
-
-func _p15_new_stats() -> Dictionary:
-    var per_count: Dictionary = {}
-    var relation_by_count: Dictionary = {}
-    for extra in range(1, P15_MAX_COUNT - P15_BASE_COUNT + 1):
-        per_count[extra] = 0
-        relation_by_count[extra] = [] as Array[String]
-    return {
-        "groups": 0,
-        "fresh_groups": 0,
-        "pairs": 0,
-        "diff_one": 0,
-        "per_count": per_count,
-        "relation_by_count": relation_by_count,
-        "relation": [] as Array[String],
-        "equal": [] as Array[String],
-        "reference": [] as Array[String],
-        "generator": [] as Array[String],
-        "immutable": [] as Array[String],
-        "base_ratings": {},
-        "tiers": {},
-        "trace": [],
-    }
-
-
-## Parameter values to cross: fixed picks plus every RUBRIC_* parameter threshold and its neighbours.
-func _p15_param_picks() -> Array[int]:
-    var picks: Array[int] = []
-    for value in P15_PARAM_PICKS:
-        picks.append(value)
-    var thresholds: Array[int] = [
-        PuzzleBank.RUBRIC_ADD_SUB_MAX_STEP,
-        PuzzleBank.RUBRIC_MUL_DIV_SPLIT,
-        PuzzleBank.RUBRIC_MUL_ADD_ADVANCED_M,
-        PuzzleBank.RUBRIC_MUL_ADD_ADVANCED_MAX_N,
-        PuzzleBank.RUBRIC_ALT_ADD_ADVANCED_MAX,
-        PuzzleBank.RUBRIC_PARAM_MIN,
-        PuzzleBank.MAX_PARAM,
-    ]
-    for threshold in thresholds:
-        for offset in [-1, 0, 1]:
-            var value: int = clampi(threshold + offset, 1, PuzzleBank.MAX_PARAM)
-            if not picks.has(value):
-                picks.append(value)
-    return picks
-
-
-## max_term values to cross: fixed picks plus every RUBRIC_* term threshold and its neighbours.
-func _p15_max_term_values() -> Array[int]:
-    var values: Array[int] = []
-    for value in P15_MAX_TERM_PICKS:
-        values.append(value)
-    var thresholds: Array[int] = [PuzzleBank.RUBRIC_ADD_SUB_MAX_TERM, PuzzleBank.RUBRIC_SIZE_MIN_TERM]
-    for threshold in thresholds:
-        for offset in [-1, 0, 1]:
-            var value: int = clampi(threshold + offset, 0, PuzzleBank.MAX_ABS_VALUE)
-            if not values.has(value):
-                values.append(value)
-    if not values.has(PuzzleBank.MAX_ABS_VALUE):
-        values.append(PuzzleBank.MAX_ABS_VALUE)
-    return values
-
-
-## `count` terms to append. Every absolute value is at most max_term. Kinds 0 to 3 are fixed
-## (all max_term, all -max_term, all zero, a mix), other kinds are random.
-func _p15_appended(kind: int, count: int, max_term: int, gen: RandomNumberGenerator) -> Array:
-    var appended: Array = []
-    for i in range(count):
-        match kind:
-            0:
-                appended.append(max_term)
-            1:
-                appended.append(-max_term)
-            2:
-                appended.append(0)
-            3:
-                appended.append([max_term, -max_term, 0, mini(1, max_term)][i % 4])
+        var stats: Dictionary = _rv_new_pair_stats()
+        match rule_id:
+            "square", "cube":
+                _rv_raise_root(rule_id, stats)
+            "div":
+                _rv_raise_div(stats)
+            "add", "sub":
+                _rv_raise_parameter(rule_id, stats)
+                _rv_raise_max_term(rule_id, stats)
+            "fibonacci":
+                pass
             _:
-                match gen.randi_range(0, 3):
-                    0:
-                        appended.append(max_term)
-                    1:
-                        appended.append(-max_term)
-                    2:
-                        appended.append(0)
-                    _:
-                        appended.append(gen.randi_range(-max_term, max_term))
-    return appended
+                _rv_raise_parameter(rule_id, stats)
+        if rule_id != "fibonacci":
+            _rv_report("Property 14 (v2) part 1 %s: raising a parameter or t[0] with equal modifiers does not lower the rating" % rule_id, stats["problems"], int(stats["eligible"]))
+            check("Property 14 (v2) part 1 %s: enough eligible pairs and at least one strict rise" % rule_id, int(stats["eligible"]) >= (20 if rule_id == "div" else 50) and int(stats["strict"]) >= 1, "eligible %d, strict %d" % [stats["eligible"], stats["strict"]])
+        if rule_id == "add" or rule_id == "sub":
+            check("Property 14 (v2) part 1 %s: the restriction matters (falls exist outside the premises)" % rule_id, int(stats["excluded"]) > 0 and int(stats["falls_when_excluded"]) > 0, "excluded %d, falls %d" % [stats["excluded"], stats["falls_when_excluded"]])
+        var pool_stats: Dictionary = {"problems": [] as Array[String], "size_groups": 0, "size_pairs": 0, "size_rises": 0, "canonical_groups": 0}
+        var cases: Array = _rv_grid(rule_id)
+        cases.append_array(_rv_random_cases(rule_id, gen))
+        _rv_answer_size_and_canonical(rule_id, cases, pool_stats)
+        _rv_report("Property 14 (v2) parts 2 and 3 %s: equal base, Messy and Non-round, larger answer never lowers the rating; canonical never rates higher" % rule_id, pool_stats["problems"], int(pool_stats["size_pairs"]))
+        # Every cube answer is at least 125, so Large is always 1 and the rating cannot rise inside a group.
+        check("Property 14 (v2) part 2 %s: enough comparisons and some strict rises" % rule_id, int(pool_stats["size_pairs"]) >= 50 and (int(pool_stats["size_rises"]) >= 1 or rule_id == "cube"), "pairs %d, rises %d" % [pool_stats["size_pairs"], pool_stats["size_rises"]])
+        if rule_id == "fibonacci" or rule_id == "square" or rule_id == "cube":
+            check("Property 14 (v2) part 3 %s: canonical and non-canonical inputs were compared" % rule_id, int(pool_stats["canonical_groups"]) >= 1, "groups %d" % pool_stats["canonical_groups"])
+    print("Property 14 (v2) elapsed %d ms" % (Time.get_ticks_msec() - started))
 
 
-## Checks one 4-term base against the same array with 1, 2, 3 and 4 appended terms.
-## Only the size changes: the rule, its parameters and max_term are the same on every call.
-func _p15_check_group(stats: Dictionary, source: String, base: Array, appended: Array, rule: Dictionary, max_term: int) -> void:
-    var before: String = var_to_str([base, appended, rule])
-    var label: String = "%s %s" % [source, var_to_str(rule)]
-    stats["groups"] += 1
-    if base.size() != P15_BASE_COUNT or _p13_max_term(base) != max_term:
-        _p13_note(stats["generator"], "%s: base is not 4 terms with max_term %d: %s" % [label, max_term, str(base)])
-    if appended.size() != P15_MAX_COUNT - P15_BASE_COUNT:
-        _p13_note(stats["generator"], "%s: expected 4 appended terms, got %s" % [label, str(appended)])
-    for value in appended:
-        if absi(int(value)) > max_term:
-            _p13_note(stats["generator"], "%s: appended term %d is larger than max_term %d" % [label, int(value), max_term])
-    var base_actual: int = PuzzleBank.rubric_rating(base, rule)
-    var base_ref: int = _p15_ref_rating(base, rule)
-    stats["base_ratings"][base_actual] = true
-    stats["tiers"][_p13_ref_tier(rule["id"], rule, max_term)] = true
-    if PuzzleBank.rubric_rating(base, rule) != base_actual:
-        _p13_note(stats["immutable"], "%s: a repeated call on the 4-term array gave a different rating" % label)
-    if base_actual != base_ref:
-        _p13_note(stats["reference"], "%s: 4 terms gave %d, reference %d, terms %s" % [label, base_actual, base_ref, str(base)])
-    var actuals: Array[int] = []
-    for extra in range(1, P15_MAX_COUNT - P15_BASE_COUNT + 1):
-        var extended: Array = base.duplicate()
-        extended.append_array(appended.slice(0, extra))
-        if extended.size() != P15_BASE_COUNT + extra or _p13_max_term(extended) != max_term or extended.slice(0, P15_BASE_COUNT) != base:
-            _p13_note(stats["generator"], "%s: appending %d terms changed more than the size: %s" % [label, extra, str(extended)])
-        var actual: int = PuzzleBank.rubric_rating(extended, rule)
-        var ref_rating: int = _p15_ref_rating(extended, rule)
-        stats["per_count"][extra] += 1
-        if PuzzleBank.rubric_rating(extended, rule) != actual:
-            _p13_note(stats["immutable"], "%s: a repeated call with %d terms gave a different rating" % [label, extended.size()])
-        if actual < 1 or actual != base_actual - 1:
-            var problem: String = "%s: 4 terms gave %d, 4 + %d terms gave %d, expected %d, terms %s" % [label, base_actual, extra, actual, base_actual - 1, str(extended)]
-            _p13_note(stats["relation"], problem)
-            _p13_note(stats["relation_by_count"][extra], problem)
-        else:
-            stats["diff_one"] += 1
-        if actual != ref_rating or base_ref - ref_rating != 1:
-            _p13_note(stats["reference"], "%s: 4 + %d terms gave %d, reference %d (4 terms: reference %d), terms %s" % [label, extra, actual, ref_rating, base_ref, str(extended)])
-        actuals.append(actual)
-    for i in range(actuals.size()):
-        for j in range(i + 1, actuals.size()):
-            stats["pairs"] += 1
-            if actuals[i] != actuals[j]:
-                _p13_note(stats["equal"], "%s: %d terms gave %d but %d terms gave %d" % [label, P15_BASE_COUNT + 1 + i, actuals[i], P15_BASE_COUNT + 1 + j, actuals[j]])
-    if var_to_str([base, appended, rule]) != before:
-        _p13_note(stats["immutable"], "%s: rubric_rating changed its arguments" % label)
-    stats["trace"].append([base, appended, rule, base_actual, actuals])
+## Property 15 (v2): the number of displayed terms never changes the rating.
+## Same rule (id and parameters), same next term, same canonical status and, for add and sub, the same
+## value of max_term <= 500, for every term count from the rule's minimum to MAX_TERMS.
+## **Validates: Requirements 2.16, 2.17, 3.17**
+func _rv_new_count_stats() -> Dictionary:
+    return {"groups": 0, "windows": 0, "multi": 0, "problems": [] as Array[String]}
 
 
-## Independent arrays of 4, 5, 6, 7 and 8 terms, each with largest absolute value max_term.
-func _p15_check_fresh(stats: Dictionary, rule: Dictionary, max_term: int, gen: RandomNumberGenerator) -> void:
-    var label: String = "fresh arrays %s max_term %d" % [var_to_str(rule), max_term]
-    stats["fresh_groups"] += 1
-    var four: Array = _p13_terms(P15_BASE_COUNT, max_term, gen)
-    var four_actual: int = PuzzleBank.rubric_rating(four, rule)
-    var first: int = -1
-    for count in range(P15_BASE_COUNT + 1, P15_MAX_COUNT + 1):
-        var terms: Array = _p13_terms(count, max_term, gen)
-        var actual: int = PuzzleBank.rubric_rating(terms, rule)
-        if actual < 1 or actual != four_actual - 1:
-            var problem: String = "%s: 4 terms gave %d, %d terms gave %d, terms %s" % [label, four_actual, count, actual, str(terms)]
-            _p13_note(stats["relation"], problem)
-            _p13_note(stats["relation_by_count"][count - P15_BASE_COUNT], problem)
-        if actual != _p15_ref_rating(terms, rule):
-            _p13_note(stats["reference"], "%s: %d terms gave %d, reference %d" % [label, count, actual, _p15_ref_rating(terms, rule)])
-        if count == P15_BASE_COUNT + 1:
-            first = actual
-        elif actual != first:
-            _p13_note(stats["equal"], "%s: %d terms gave %d but 5 terms gave %d" % [label, count, actual, first])
-    if four_actual != _p15_ref_rating(four, rule):
-        _p13_note(stats["reference"], "%s: 4 terms gave %d, reference %d" % [label, four_actual, _p15_ref_rating(four, rule)])
+## Windows are term arrays of one rule and one next term. They are grouped by canonical status and by
+## max_term <= 500 (add and sub), and every window must rate as the reference does, so equal within a group.
+func _rv_check_windows(stats: Dictionary, label: String, rule: Dictionary, windows: Array, next: int) -> void:
+    var groups: Dictionary = {}
+    for terms in windows:
+        var key: String = "%s|%s" % [str(_rv_canonical(rule["id"], terms)), str(_rv_max_term(terms) <= 500) if rule["id"] == "add" or rule["id"] == "sub" else "-"]
+        if not groups.has(key):
+            groups[key] = []
+        groups[key].append(terms)
+    for key in groups.keys():
+        var members: Array = groups[key]
+        var expected: int = _rv_rating(rule, members[0], next)
+        stats["groups"] += 1
+        if members.size() >= 2:
+            stats["multi"] += 1
+        for terms in members:
+            stats["windows"] += 1
+            if _rv_rating(rule, terms, next) != expected:
+                _rv_note(stats["problems"], "%s: reference rating depends on the term count for %s" % [label, str(terms)])
+            var actual: int = PuzzleBank.rubric_rating(terms, rule)
+            if actual != expected:
+                _rv_note(stats["problems"], "%s: %d terms %s rated %d, expected %d (rule %s, next %d)" % [label, terms.size(), str(terms), actual, expected, var_to_str(rule), next])
 
 
-## Every parameter combination crossed with every max_term value. The appended terms cycle
-## through fixed and random kinds.
-func _p15_sweep(stats: Dictionary, rule_id: String, gen: RandomNumberGenerator) -> void:
-    var minimums: Dictionary = P3_PARAM_MINIMUMS[rule_id]
-    var max_terms: Array[int] = _p15_max_term_values()
-    var group: int = 0
-    for params in _p14_combos(minimums, "", _p15_param_picks()):
-        var rule: Dictionary = params.duplicate()
-        rule["id"] = rule_id
-        for max_term in max_terms:
-            var base: Array = _p13_terms(P15_BASE_COUNT, max_term, gen)
-            var appended: Array = _p15_appended(group % P15_EXTENSION_KINDS, P15_MAX_COUNT - P15_BASE_COUNT, max_term, gen)
-            _p15_check_group(stats, "%s sweep" % rule_id, base, appended, rule, max_term)
-            group += 1
+## Suffix windows of 8-term cases: dropping leading terms keeps the rule and the next term.
+func _rv_count_suffixes(rule_id: String, stats: Dictionary) -> void:
+    for case in _rv_grid(rule_id, 8):
+        var terms: Array = case["terms"]
+        var windows: Array = []
+        for size in range(PuzzleBank.MIN_TERMS, PuzzleBank.MAX_TERMS + 1):
+            windows.append(terms.slice(PuzzleBank.MAX_TERMS - size))
+        _rv_check_windows(stats, "%s suffixes" % rule_id, case["rule"], windows, case["next"])
 
 
-func _p15_random(stats: Dictionary, rule_id: String, gen: RandomNumberGenerator, cases: int, with_fresh: bool) -> void:
-    for i in range(cases):
-        var rule: Dictionary = _p13_make_rule(rule_id, gen)
-        var max_term: int = _p13_pick_max_term(gen)
-        var base: Array = _p13_terms(P15_BASE_COUNT, max_term, gen)
-        var appended: Array = _p15_appended(P15_EXTENSION_KINDS, P15_MAX_COUNT - P15_BASE_COUNT, max_term, gen)
-        _p15_check_group(stats, "%s random" % rule_id, base, appended, rule, max_term)
-        if with_fresh:
-            _p15_check_fresh(stats, rule, max_term, gen)
+## alt_add: an even number of leading terms is dropped so x and y keep their order (counts 5 to 8).
+func _rv_count_alternating(stats: Dictionary) -> void:
+    for count in [7, 8]:
+        for case in _rv_grid("alt_add", count):
+            var terms: Array = case["terms"]
+            var windows: Array = [terms, terms.slice(2)]
+            _rv_check_windows(stats, "alt_add %d terms and %d terms" % [count, count - 2], case["rule"], windows, case["next"])
 
 
-## Hand-computed cases: [label, 4 terms, rule, rating of the 4 terms]. The rating with 5 to 8 terms is 1 lower.
-## Each rating is tier + Size (max_term >= 100) + Parameter (largest parameter >= 6) + Length (4 terms).
-func _p15_literal_cases() -> Array:
-    return [
-        ["add n=1, all zero", [0, 0, 0, 0], {"id": "add", "n": 1}, 2],
-        ["add n=1", [1, 2, 3, 4], {"id": "add", "n": 1}, 2],
-        ["add n=5, no Parameter", [0, 5, 10, 15], {"id": "add", "n": 5}, 2],
-        ["add n=6, Parameter", [0, 6, 12, 18], {"id": "add", "n": 6}, 3],
-        ["add n=10, max_term 500, Beginner", [10, 20, 30, 500], {"id": "add", "n": 10}, 4],
-        ["add n=10, max_term 501, Easy", [10, 20, 30, 501], {"id": "add", "n": 10}, 8],
-        ["add n=11, Easy", [1, 2, 3, 4], {"id": "add", "n": 11}, 7],
-        ["sub n=10, max_term 100, Size", [100, 90, 80, 70], {"id": "sub", "n": 10}, 4],
-        ["sub n=3, zero term", [9, 6, 3, 0], {"id": "sub", "n": 3}, 2],
-        ["mul n=3", [1, 3, 9, 27], {"id": "mul", "n": 3}, 6],
-        ["mul n=4, Intermediate", [1, 4, 16, 64], {"id": "mul", "n": 4}, 10],
-        ["div n=6, Size and Parameter", [1296, 216, 36, 6], {"id": "div", "n": 6}, 12],
-        ["square", [1, 4, 9, 16], {"id": "square"}, 10],
-        ["cube", [1, 8, 27, 64], {"id": "cube"}, 14],
-        ["fibonacci", [1, 1, 2, 3], {"id": "fibonacci"}, 10],
-        ["fibonacci, max_term 100, Size", [0, 0, 0, 100], {"id": "fibonacci"}, 11],
-        ["growing_add first=1 delta=1", [2, 3, 5, 8], {"id": "growing_add", "first": 1, "delta": 1}, 18],
-        ["growing_add first=6 delta=1", [2, 3, 5, 8], {"id": "growing_add", "first": 6, "delta": 1}, 19],
-        ["growing_add largest values", [1000000, 1, 2, 3], {"id": "growing_add", "first": 1000, "delta": 1000}, 20],
-        ["mul_add m=2 n=9, Advanced", [1, 2, 3, 4], {"id": "mul_add", "m": 2, "n": 9}, 15],
-        ["mul_add m=2 n=10, Expert", [1, 2, 3, 4], {"id": "mul_add", "m": 2, "n": 10}, 19],
-        ["mul_add m=3 n=1, Expert", [1, 2, 3, 4], {"id": "mul_add", "m": 3, "n": 1}, 18],
-        ["alt_add x=9 y=9, Advanced", [1, 10, 19, 28], {"id": "alt_add", "x": 9, "y": 9}, 15],
-        ["alt_add x=10 y=1, Expert", [1, 11, 12, 22], {"id": "alt_add", "x": 10, "y": 1}, 19],
-        ["alt_add negative terms, Size", [-100, -1, 0, 1], {"id": "alt_add", "x": 1, "y": 1}, 15],
-    ]
-
-
-## Terms 5 to 8 appended to a literal case: all absolute values at most max_term.
-func _p15_literal_appended(max_term: int) -> Array:
-    return [max_term, -max_term, 0, mini(1, max_term)]
-
-
-func _p15_literal_checks() -> void:
-    var problems: Array[String] = []
-    var cases: Array = _p15_literal_cases()
-    for entry in cases:
-        var base: Array = entry[1]
-        var rule: Dictionary = entry[2]
-        var expected: int = int(entry[3])
-        var max_term: int = _p13_max_term(base)
-        var appended: Array = _p15_literal_appended(max_term)
-        var before: String = var_to_str([base, rule])
-        if PuzzleBank.rubric_rating(base, rule) != expected:
-            _p13_note(problems, "%s: 4 terms gave %d, expected %d" % [entry[0], PuzzleBank.rubric_rating(base, rule), expected])
-        if _p15_ref_rating(base, rule) != expected:
-            _p13_note(problems, "%s: reference gave %d, literal %d" % [entry[0], _p15_ref_rating(base, rule), expected])
-        for extra in range(1, appended.size() + 1):
-            var extended: Array = base.duplicate()
-            extended.append_array(appended.slice(0, extra))
-            var actual: int = PuzzleBank.rubric_rating(extended, rule)
-            if actual != expected - 1:
-                _p13_note(problems, "%s: %d terms gave %d, expected %d" % [entry[0], extended.size(), actual, expected - 1])
-        if var_to_str([base, rule]) != before:
-            _p13_note(problems, "%s: rubric_rating changed its arguments" % entry[0])
-    if cases.size() < P15_MIN_LITERAL_CASES:
-        _p13_note(problems, "only %d hand-computed cases, at least %d required" % [cases.size(), P15_MIN_LITERAL_CASES])
-    _p15_report("hand-computed cases", problems, cases.size())
-
-
-## add and sub tiers read rule.n and max_term. Neither changes when only the term count changes.
-## Expected ratings are written inline from the design (tier, Size, Parameter, Length).
-func _p15_add_sub_checks() -> void:
-    var problems: Array[String] = []
-    var cases: int = 0
-    var changed_by_step: int = 0
-    var changed_by_term: int = 0
-    for rule_id in ["add", "sub"]:
-        for step in P13_GRID_STEPS:
-            for max_term in P13_GRID_MAX_TERMS:
-                var rule: Dictionary = {"id": rule_id, "n": step}
-                var base: Array = [max_term, 0, -max_term, 0]
-                var appended: Array = [-max_term, max_term, 0, max_term]
-                var tier: int = 1 if (step <= 10 and max_term <= 500) else 5
-                if tier == 5 and step > 10 and max_term <= 500:
-                    changed_by_step += 1
-                if tier == 5 and step <= 10 and max_term > 500:
-                    changed_by_term += 1
-                var without_length: int = tier + (1 if max_term >= 100 else 0) + (1 if step >= 6 else 0)
-                for count in range(P15_BASE_COUNT, P15_MAX_COUNT + 1):
-                    var terms: Array = base.duplicate()
-                    terms.append_array(appended.slice(0, count - P15_BASE_COUNT))
-                    var expected: int = without_length + (1 if count == P15_BASE_COUNT else 0)
-                    var actual: int = PuzzleBank.rubric_rating(terms, rule)
-                    cases += 1
-                    if actual != expected or rule["n"] != step:
-                        _p13_note(problems, "%s n=%d max_term %d, %d terms: got %d, expected %d" % [rule_id, step, max_term, count, actual, expected])
-    if changed_by_step < 1 or changed_by_term < 1:
-        _p13_note(problems, "tier changes seen: by rule.n %d, by max_term %d, at least 1 of each required" % [changed_by_step, changed_by_term])
-    _p15_report("add and sub tier base does not depend on terms.size()", problems, cases)
-
-
-func _p15_report(family: String, problems: Array[String], cases: int) -> void:
-    check("Property 15 %s (%d cases)" % [family, cases], problems.is_empty(), "; ".join(problems))
-
-
-## Problems with the amount of checking done for one rule. An empty list means the run was not vacuous.
-func _p15_vacuity_problems(rule_id: String, stats: Dictionary) -> Array[String]:
-    var problems: Array[String] = []
-    for extra in range(1, P15_MAX_COUNT - P15_BASE_COUNT + 1):
-        if int(stats["per_count"][extra]) < P15_MIN_PER_COUNT:
-            problems.append("only %d comparisons with %d appended terms" % [int(stats["per_count"][extra]), extra])
-    if int(stats["diff_one"]) < P15_MIN_PER_COUNT * (P15_MAX_COUNT - P15_BASE_COUNT):
-        problems.append("only %d differences of exactly 1" % int(stats["diff_one"]))
-    if int(stats["pairs"]) < 6 * P15_MIN_PER_COUNT:
-        problems.append("only %d pairs of 5 to 8 term ratings compared" % int(stats["pairs"]))
-    if int(stats["fresh_groups"]) < P15_RANDOM_PER_RULE:
-        problems.append("only %d groups of independent arrays" % int(stats["fresh_groups"]))
-    if (stats["base_ratings"] as Dictionary).size() < 2:
-        problems.append("the 4-term rating never varied")
-    var seen: Array = (stats["tiers"] as Dictionary).keys()
-    seen.sort()
-    var wanted: Array = P15_TIERS_PER_RULE[rule_id]
-    if seen != wanted:
-        problems.append("tier bases seen %s, expected %s" % [str(seen), str(wanted)])
-    return problems
-
-
-func _p15_repeatability_checks() -> void:
-    var first_gen := RandomNumberGenerator.new()
-    var second_gen := RandomNumberGenerator.new()
-    first_gen.seed = TEST_SEED + 1500
-    second_gen.seed = TEST_SEED + 1500
-    var first_stats: Dictionary = _p15_new_stats()
-    var second_stats: Dictionary = _p15_new_stats()
-    for rule_id in P3_RULE_IDS:
-        _p15_random(first_stats, rule_id, first_gen, P15_REPEAT_PER_RULE, false)
-        _p15_random(second_stats, rule_id, second_gen, P15_REPEAT_PER_RULE, false)
-    var first_trace: Array = first_stats["trace"]
-    var second_trace: Array = second_stats["trace"]
-    check("Property 15 seeded generation and ratings repeat (%d groups)" % first_trace.size(), not first_trace.is_empty() and var_to_str(first_trace) == var_to_str(second_trace))
+## growing_add: different lengths with the same first and delta that end at the same next term.
+@warning_ignore("integer_division")
+func _rv_count_growing(stats: Dictionary) -> void:
+    for first_step in RV_PAIR_PICKS:
+        for delta in RV_PAIR_PICKS:
+            for start in RV_STARTS_SMALL:
+                var rule: Dictionary = {"id": "growing_add", "first": first_step, "delta": delta}
+                var longest: Dictionary = _rv_case(rule, [start], PuzzleBank.MAX_TERMS)
+                if longest.is_empty():
+                    continue
+                var next: int = longest["next"]
+                var windows: Array = [longest["terms"]]
+                for size in range(PuzzleBank.MIN_TERMS_BY_RULE["growing_add"], PuzzleBank.MAX_TERMS):
+                    var seed_value: int = next - (size * first_step + delta * (size * (size - 1) / 2))
+                    var shorter: Dictionary = _rv_case(rule, [seed_value], size)
+                    if shorter.is_empty() or int(shorter["next"]) != next:
+                        _rv_note(stats["problems"], "growing_add generator: %d terms from seed %d does not end at next %d" % [size, seed_value, next])
+                    else:
+                        windows.append(shorter["terms"])
+                _rv_check_windows(stats, "growing_add lengths", rule, windows, next)
 
 
 func test_property_15_displayed_terms() -> void:
     var started: int = Time.get_ticks_msec()
-    var gen := RandomNumberGenerator.new()
-    gen.seed = TEST_SEED + 15
-    _p15_literal_checks()
-    _p15_add_sub_checks()
-    var total_comparisons: int = 0
-    var total_diff_one: int = 0
-    var relation_by_count: Dictionary = {}
-    var comparisons_by_count: Dictionary = {}
-    for extra in range(1, P15_MAX_COUNT - P15_BASE_COUNT + 1):
-        relation_by_count[extra] = [] as Array[String]
-        comparisons_by_count[extra] = 0
+    var total: int = 0
     for rule_id in P3_RULE_IDS:
-        var stats: Dictionary = _p15_new_stats()
-        _p15_sweep(stats, rule_id, gen)
-        _p15_random(stats, rule_id, gen, P15_RANDOM_PER_RULE, true)
-        var comparisons: int = 0
-        for extra in range(1, P15_MAX_COUNT - P15_BASE_COUNT + 1):
-            comparisons += int(stats["per_count"][extra])
-            comparisons_by_count[extra] += int(stats["per_count"][extra])
-            relation_by_count[extra].append_array(stats["relation_by_count"][extra])
-        total_comparisons += comparisons
-        total_diff_one += int(stats["diff_one"])
-        _p15_report("%s: 4 terms rate exactly 1 more than 5 to 8 terms" % rule_id, stats["relation"], comparisons)
-        _p15_report("%s: 5, 6, 7 and 8 terms rate the same" % rule_id, stats["equal"], int(stats["pairs"]))
-        _p15_report("%s: ratings equal the reference rubric" % rule_id, stats["reference"], comparisons)
-        _p15_report("%s: generator keeps rule and max_term, only the size changes" % rule_id, stats["generator"], int(stats["groups"]))
-        _p15_report("%s: arguments unchanged and ratings repeat" % rule_id, stats["immutable"], int(stats["groups"]))
-        _p15_report("%s: comparisons are enough and differences of 1 were seen" % rule_id, _p15_vacuity_problems(rule_id, stats), int(stats["groups"]))
-    for extra in range(1, P15_MAX_COUNT - P15_BASE_COUNT + 1):
-        _p15_report("appending %d term(s) lowers the rating by exactly 1, all rules" % extra, relation_by_count[extra], int(comparisons_by_count[extra]))
-    var totals: Array[String] = []
-    if total_diff_one < P15_MIN_TOTAL_DIFF_ONE:
-        totals.append("only %d differences of exactly 1, at least %d required" % [total_diff_one, P15_MIN_TOTAL_DIFF_ONE])
-    _p15_report("total differences of exactly 1 (of %d comparisons)" % total_comparisons, totals, total_diff_one)
-    _p15_repeatability_checks()
-    print("Property 15 comparisons %d, differences of exactly 1 %d, elapsed %d ms" % [total_comparisons, total_diff_one, Time.get_ticks_msec() - started])
+        var stats: Dictionary = _rv_new_count_stats()
+        match rule_id:
+            "alt_add":
+                _rv_count_alternating(stats)
+            "growing_add":
+                _rv_count_growing(stats)
+            _:
+                _rv_count_suffixes(rule_id, stats)
+        total += int(stats["windows"])
+        _rv_report("Property 15 (v2) %s: every term count gives the reference rating for the same rule, next term and tier predicates" % rule_id, stats["problems"], int(stats["windows"]))
+        check("Property 15 (v2) %s: enough comparisons across different term counts" % rule_id, int(stats["multi"]) >= 8, "groups with two or more term counts: %d" % int(stats["multi"]))
+    # Literal: a 4-term and a 5-term input with the same rule and next term rate the same (no Length modifier).
+    var literal_pairs: Array = [
+        [[7, 14, 21, 28], [0, 7, 14, 21, 28], {"id": "add", "n": 7}, 3],
+        [[2, 4, 8, 16], [1, 2, 4, 8, 16], {"id": "mul", "n": 2}, 6],
+        [[10, 12, 15, 17], [5, 7, 10, 12, 15, 17], {"id": "alt_add", "x": 2, "y": 3}, 9],
+        [[8, 11, 21, 38, 62], [-30, -27, -17, 0, 24, 55], {"id": "growing_add", "first": 3, "delta": 7}, 19],
+    ]
+    for entry in literal_pairs:
+        var short_terms: Array = entry[0]
+        var long_terms: Array = entry[1]
+        check("Property 15 (v2) literal: %d and %d terms of %s both rate %d" % [short_terms.size(), long_terms.size(), entry[2]["id"], entry[3]], PuzzleBank.rubric_rating(short_terms, entry[2]) == entry[3] and PuzzleBank.rubric_rating(long_terms, entry[2]) == entry[3], "%d and %d" % [PuzzleBank.rubric_rating(short_terms, entry[2]), PuzzleBank.rubric_rating(long_terms, entry[2])])
+    print("Property 15 (v2) windows compared %d, elapsed %d ms" % [total, Time.get_ticks_msec() - started])
 
 
-## Rubric example tests (task 5.17). Validates: Requirements 2.8, 2.10, 2.13.
-## Every expected value below is a literal copied from design.md ("Proposed rubric constants" and
-## "Worked examples"). Nothing here is computed from production code or from the Property 13 helper.
-## Tier bases along the constants table, in table order, one entry per row.
-const RE_TIER_ORDER: Array[int] = [1, 5, 5, 9, 9, 13, 13, 13, 17, 17, 17]
-const RE_EXAMPLE_COUNT: int = 6
+## ---------------------------------------------------------------------------
+## Rubric v2 example tests (task 6.11). Validates: Requirements 2.15, 2.16, 2.17, 2.18.
+## Every expected value below is a literal worked out by hand from the tables in design.md ("Rubric v2").
+## The arithmetic columns (tier base, Messy, Large, Non-round) must add up to d, so a typing slip in a
+## literal is reported as a table error. Nothing here is copied from production output.
+## ---------------------------------------------------------------------------
+const RV_EXAMPLE_COUNT: int = 20
 
 
-## The six worked examples: [label, terms, rule, tier base, Size, Parameter, Length, d].
-func _re_examples() -> Array:
+## The 20 worked examples of design.md: [label, terms, rule, next, tier base, Messy, Large, Non-round, d].
+func _rv_worked_examples() -> Array:
     return [
-        ["example 1: add n=2, 5 terms", [12, 14, 16, 18, 20], {"id": "add", "n": 2}, 1, 0, 0, 0, 1],
-        ["example 2: add n=7, 4 terms", [7, 14, 21, 28], {"id": "add", "n": 7}, 1, 0, 1, 1, 3],
-        ["example 3: add n=11, 4 terms", [11, 22, 33, 44], {"id": "add", "n": 11}, 5, 0, 1, 1, 7],
-        ["example 4: add n=10, max_term 520 above 500, 5 terms", [480, 490, 500, 510, 520], {"id": "add", "n": 10}, 5, 1, 1, 0, 7],
-        ["example 5: mul n=2, 4 terms", [3, 6, 12, 24], {"id": "mul", "n": 2}, 5, 0, 0, 1, 6],
-        ["example 6: growing_add first=1 delta=1, 5 terms", [2, 3, 5, 8, 12], {"id": "growing_add", "first": 1, "delta": 1}, 17, 0, 0, 0, 17],
+        ["example 1: add n=2", [12, 14, 16, 18, 20], {"id": "add", "n": 2}, 22, 1, 0, 0, 1, 2],
+        ["example 2: add n=7", [7, 14, 21, 28], {"id": "add", "n": 7}, 35, 1, 1, 0, 1, 3],
+        ["example 3: add n=20, round step at most 50", [150, 170, 190, 210], {"id": "add", "n": 20}, 230, 1, 0, 1, 0, 2],
+        ["example 4: add n=11", [11, 22, 33, 44], {"id": "add", "n": 11}, 55, 5, 1, 0, 1, 7],
+        ["example 5: add n=10, max_term 520 above 500", [480, 490, 500, 510, 520], {"id": "add", "n": 10}, 530, 5, 0, 1, 0, 6],
+        ["example 6: add n=60, round step above 50", [100, 160, 220, 280], {"id": "add", "n": 60}, 340, 5, 0, 1, 0, 6],
+        ["example 7: mul n=2 (corrected d 6)", [3, 6, 12, 24], {"id": "mul", "n": 2}, 48, 5, 0, 0, 1, 6],
+        ["example 8: canonical fibonacci", [1, 1, 2, 3, 5], {"id": "fibonacci"}, 8, 5, 0, 0, 0, 5],
+        ["example 9: canonical square", [1, 4, 9, 16], {"id": "square"}, 25, 5, 0, 0, 1, 6],
+        ["example 10: div n=6", [2592, 432, 72, 12], {"id": "div", "n": 6}, 2, 9, 1, 0, 0, 10],
+        ["example 11: canonical cube", [1, 8, 27, 64], {"id": "cube"}, 125, 9, 0, 1, 1, 11],
+        ["example 12: growing_add 1, 1", [2, 3, 5, 8, 12], {"id": "growing_add", "first": 1, "delta": 1}, 17, 9, 0, 0, 0, 9],
+        ["example 13: alt_add 2, 3", [5, 7, 10, 12, 15, 17], {"id": "alt_add", "x": 2, "y": 3}, 20, 9, 0, 0, 0, 9],
+        ["example 14: mul n=6, answer above 500", [2, 12, 72, 432], {"id": "mul", "n": 6}, 2592, 13, 1, 1, 1, 16],
+        ["example 15: mul_add 2, 1", [3, 7, 15, 31, 63], {"id": "mul_add", "m": 2, "n": 1}, 127, 13, 0, 1, 1, 15],
+        ["example 16: alt_add 10, 5 (one step 10 or more)", [0, 10, 15, 25, 30], {"id": "alt_add", "x": 10, "y": 5}, 40, 13, 0, 0, 0, 13],
+        ["example 17: growing_add 2, 2", [3, 5, 9, 15, 23, 33], {"id": "growing_add", "first": 2, "delta": 2}, 45, 13, 0, 0, 1, 14],
+        ["example 18: alt_add 10, 20", [10, 20, 40, 50, 70], {"id": "alt_add", "x": 10, "y": 20}, 80, 17, 0, 0, 0, 17],
+        ["example 19: growing_add 5, 5", [5, 10, 20, 35, 55], {"id": "growing_add", "first": 5, "delta": 5}, 80, 17, 0, 0, 0, 17],
+        ["example 20: mul_add 3, 1", [0, 1, 4, 13, 40], {"id": "mul_add", "m": 3, "n": 1}, 121, 17, 0, 1, 1, 19],
     ]
 
 
-## One representative input per row of the constants table, in table order:
-## [label, terms, rule, tier base, Size, Parameter, Length, expected rating].
-func _re_tier_rows() -> Array:
+## One representative input per row of the tier decision table, in table order:
+## [label, terms, rule, next, tier base, Messy, Large, Non-round, d].
+func _rv_tier_rows() -> Array:
     return [
-        ["row 1: add n=2, max_term 10 (tier 1)", [2, 4, 6, 8, 10], {"id": "add", "n": 2}, 1, 0, 0, 0, 1],
-        ["row 2: add n=11 (tier 5)", [11, 22, 33, 44, 55], {"id": "add", "n": 11}, 5, 0, 1, 0, 6],
-        ["row 3: mul n=2 (tier 5)", [1, 2, 4, 8, 16], {"id": "mul", "n": 2}, 5, 0, 0, 0, 5],
-        ["row 4: mul n=4, 4 terms (tier 9)", [1, 4, 16, 64], {"id": "mul", "n": 4}, 9, 0, 0, 1, 10],
-        ["row 5: square (tier 9)", [1, 4, 9, 16, 25], {"id": "square"}, 9, 0, 0, 0, 9],
-        ["row 6: cube (tier 13)", [0, 1, 8, 27, 64], {"id": "cube"}, 13, 0, 0, 0, 13],
-        ["row 7: mul_add m=2 n=1 (tier 13)", [1, 3, 7, 15, 31], {"id": "mul_add", "m": 2, "n": 1}, 13, 0, 0, 0, 13],
-        ["row 8: alt_add x=2 y=3 (tier 13)", [1, 3, 6, 8, 11], {"id": "alt_add", "x": 2, "y": 3}, 13, 0, 0, 0, 13],
-        ["row 9: mul_add m=3 n=1, 4 terms (tier 17)", [1, 4, 13, 40], {"id": "mul_add", "m": 3, "n": 1}, 17, 0, 0, 1, 18],
-        ["row 10: alt_add x=10 y=1 (tier 17)", [1, 11, 12, 22, 23], {"id": "alt_add", "x": 10, "y": 1}, 17, 0, 1, 0, 18],
-        ["row 11: growing_add first=1 delta=1 (tier 17)", [0, 1, 3, 6, 10], {"id": "growing_add", "first": 1, "delta": 1}, 17, 0, 0, 0, 17],
+        ["add/sub row 1: add n=2 (Beginner)", [2, 4, 6, 8, 10], {"id": "add", "n": 2}, 12, 1, 0, 0, 0, 1],
+        ["add/sub row 1: sub n=10 (Beginner)", [100, 90, 80, 70], {"id": "sub", "n": 10}, 60, 1, 0, 0, 0, 1],
+        ["add/sub row 2: add n=60 (Easy)", [0, 60, 120, 180], {"id": "add", "n": 60}, 240, 5, 0, 1, 0, 6],
+        ["add/sub row 2: sub n=15 (Easy)", [400, 385, 370, 355], {"id": "sub", "n": 15}, 340, 5, 1, 1, 0, 7],
+        ["mul row 1: n=2 (Easy)", [1, 2, 4, 8, 16], {"id": "mul", "n": 2}, 32, 5, 0, 0, 1, 6],
+        ["mul row 2: n=4, answer 256 (Intermediate)", [1, 4, 16, 64], {"id": "mul", "n": 4}, 256, 9, 0, 1, 1, 11],
+        ["mul row 3: n=4, answer 768 (Advanced)", [3, 12, 48, 192], {"id": "mul", "n": 4}, 768, 13, 0, 1, 1, 15],
+        ["div row 1: n=2 (Easy)", [64, 32, 16, 8], {"id": "div", "n": 2}, 4, 5, 0, 0, 0, 5],
+        ["div row 2: n=4 (Intermediate)", [2048, 512, 128, 32], {"id": "div", "n": 4}, 8, 9, 0, 0, 0, 9],
+        ["fibonacci row 1: canonical (Easy)", [1, 1, 2, 3, 5], {"id": "fibonacci"}, 8, 5, 0, 0, 0, 5],
+        ["fibonacci row 2: other start (Intermediate)", [2, 3, 5, 8, 13], {"id": "fibonacci"}, 21, 9, 0, 0, 1, 10],
+        ["square row 1: canonical (Easy)", [1, 4, 9, 16, 25], {"id": "square"}, 36, 5, 0, 0, 1, 6],
+        ["square row 2: t[0] above 1 (Intermediate)", [4, 9, 16, 25, 36], {"id": "square"}, 49, 9, 0, 0, 1, 10],
+        ["cube row 1: canonical (Intermediate)", [1, 8, 27, 64, 125], {"id": "cube"}, 216, 9, 0, 1, 1, 11],
+        ["cube row 2: t[0] above 1 (Advanced)", [8, 27, 64, 125], {"id": "cube"}, 216, 13, 0, 1, 1, 15],
+        ["alt_add row 1: both steps at most 9 (Intermediate)", [5, 7, 10, 12, 15, 17], {"id": "alt_add", "x": 2, "y": 3}, 20, 9, 0, 0, 0, 9],
+        ["alt_add row 2: one step 10 or more (Advanced)", [0, 10, 15, 25, 30], {"id": "alt_add", "x": 10, "y": 5}, 40, 13, 0, 0, 0, 13],
+        ["alt_add row 3: both steps 10 or more (Expert)", [10, 20, 40, 50, 70], {"id": "alt_add", "x": 10, "y": 20}, 80, 17, 0, 0, 0, 17],
+        ["growing_add row 1: first 1, delta 1 (Intermediate)", [2, 3, 5, 8, 12], {"id": "growing_add", "first": 1, "delta": 1}, 17, 9, 0, 0, 0, 9],
+        ["growing_add row 2: delta at most 4 (Advanced)", [3, 5, 9, 15, 23, 33], {"id": "growing_add", "first": 2, "delta": 2}, 45, 13, 0, 0, 1, 14],
+        ["growing_add row 3: delta 5 or more (Expert)", [5, 10, 20, 35, 55], {"id": "growing_add", "first": 5, "delta": 5}, 80, 17, 0, 0, 0, 17],
+        ["mul_add row 1: m=2 and n at most 9 (Advanced)", [3, 7, 15, 31, 63], {"id": "mul_add", "m": 2, "n": 1}, 127, 13, 0, 1, 1, 15],
+        ["mul_add row 2: n 10 or more (Expert)", [3, 16, 42, 94, 198], {"id": "mul_add", "m": 2, "n": 10}, 406, 17, 0, 1, 1, 19],
+        ["mul_add row 2: m 3 or more (Expert)", [0, 1, 4, 13, 40], {"id": "mul_add", "m": 3, "n": 1}, 121, 17, 0, 1, 1, 19],
     ]
 
 
-## Returns "" when `entry` holds: table arithmetic, the literal rating, repeatability and unchanged inputs.
-func _re_problem(entry: Array) -> String:
-    var terms: Array = entry[1]
-    var rule: Dictionary = entry[2]
-    var expected: int = int(entry[7])
-    var breakdown: int = int(entry[3]) + int(entry[4]) + int(entry[5]) + int(entry[6])
-    if breakdown != expected:
-        return "table literals disagree: tier %d + Size %d + Parameter %d + Length %d = %d, d %d" % [entry[3], entry[4], entry[5], entry[6], breakdown, expected]
-    var terms_copy: Array = terms.duplicate(true)
-    var rule_copy: Dictionary = rule.duplicate(true)
+## Exact boundaries of every tier predicate and every modifier: [label, terms, rule, next, d].
+## The tier base and modifiers behind each d are in the label or worked out in the design tables.
+func _rv_boundary_rows() -> Array:
+    return [
+        # add and sub: step 10 is small, 11 is not, round steps up to 50 are Beginner, 60 and above are Easy.
+        ["add n=10 (small step)", [0, 10, 20, 30], {"id": "add", "n": 10}, 40, 1],
+        ["add n=11 (first step above 10)", [0, 11, 22, 33], {"id": "add", "n": 11}, 44, 7],
+        ["add n=9 (Messy)", [1, 10, 19, 28], {"id": "add", "n": 9}, 37, 3],
+        ["add n=19", [5, 24, 43, 62], {"id": "add", "n": 19}, 81, 7],
+        ["add n=20 (round step)", [5, 25, 45, 65], {"id": "add", "n": 20}, 85, 2],
+        ["add n=29", [0, 29, 58, 87], {"id": "add", "n": 29}, 116, 8],
+        ["add n=30 (round step)", [0, 30, 60, 90], {"id": "add", "n": 30}, 120, 2],
+        ["add n=39", [0, 39, 78, 117], {"id": "add", "n": 39}, 156, 8],
+        ["add n=40 (round step)", [0, 40, 80, 120], {"id": "add", "n": 40}, 160, 2],
+        ["add n=49", [0, 49, 98, 147], {"id": "add", "n": 49}, 196, 8],
+        ["add n=50 (largest round Beginner step)", [0, 50, 100, 150], {"id": "add", "n": 50}, 200, 2],
+        ["add n=51", [0, 51, 102, 153], {"id": "add", "n": 51}, 204, 8],
+        ["add n=60 (round step above 50)", [0, 60, 120, 180], {"id": "add", "n": 60}, 240, 6],
+        ["add n=1000", [0, 1000, 2000, 3000], {"id": "add", "n": 1000}, 4000, 6],
+        ["add n=10 with max_term 500", [470, 480, 490, 500], {"id": "add", "n": 10}, 510, 2],
+        ["add n=10 with max_term 510", [480, 490, 500, 510], {"id": "add", "n": 10}, 520, 6],
+        ["sub n=10 with max_term 500 (absolute value)", [-470, -480, -490, -500], {"id": "sub", "n": 10}, -510, 2],
+        ["sub n=10 with max_term 510 (absolute value)", [-480, -490, -500, -510], {"id": "sub", "n": 10}, -520, 6],
+        ["add n=1 near the value limit", [999996, 999997, 999998, 999999], {"id": "add", "n": 1}, 1000000, 6],
+        # Non-round and Large boundaries on the answer.
+        ["answer 19 (below 20, no Non-round)", [15, 16, 17, 18], {"id": "add", "n": 1}, 19, 1],
+        ["answer 20 (round)", [16, 17, 18, 19], {"id": "add", "n": 1}, 20, 1],
+        ["answer 21 (first Non-round)", [17, 18, 19, 20], {"id": "add", "n": 1}, 21, 2],
+        ["answer 99 (Non-round, not Large)", [95, 96, 97, 98], {"id": "add", "n": 1}, 99, 2],
+        ["answer 100 (Large, round)", [96, 97, 98, 99], {"id": "add", "n": 1}, 100, 2],
+        ["answer 101 (Large and Non-round)", [97, 98, 99, 100], {"id": "add", "n": 1}, 101, 3],
+        ["answer -21 (absolute value)", [-17, -18, -19, -20], {"id": "sub", "n": 1}, -21, 2],
+        # Messy parameter: 5 is not Messy, 6 is, 10 is round.
+        ["add n=5 (not Messy)", [1, 6, 11, 16], {"id": "add", "n": 5}, 21, 2],
+        ["add n=6 (Messy)", [1, 7, 13, 19], {"id": "add", "n": 6}, 25, 3],
+        # mul: n of 2 or 3 is Easy whatever the answer, n of 4 or more splits at an answer of 500.
+        ["mul n=2", [3, 6, 12, 24], {"id": "mul", "n": 2}, 48, 6],
+        ["mul n=3 with an answer above 500 stays Easy", [100, 300, 900, 2700], {"id": "mul", "n": 3}, 8100, 6],
+        ["mul n=4, answer 256", [1, 4, 16, 64], {"id": "mul", "n": 4}, 256, 11],
+        ["mul n=4, answer 512", [2, 8, 32, 128], {"id": "mul", "n": 4}, 512, 15],
+        ["mul n=5, answer 625", [1, 5, 25, 125], {"id": "mul", "n": 5}, 625, 15],
+        ["mul n=10, answer 10000", [1, 10, 100, 1000], {"id": "mul", "n": 10}, 10000, 14],
+        ["mul n=4 with negative terms", [-1, -4, -16, -64], {"id": "mul", "n": 4}, -256, 11],
+        ["mul n=4 zero chain", [0, 0, 0, 0], {"id": "mul", "n": 4}, 0, 9],
+        ["mul n=2 zero chain", [0, 0, 0, 0], {"id": "mul", "n": 2}, 0, 5],
+        ["mul n=6", [2, 12, 72, 432], {"id": "mul", "n": 6}, 2592, 16],
+        ["mul n=2 with the largest answer", [62500, 125000, 250000, 500000], {"id": "mul", "n": 2}, 1000000, 6],
+        # div: n of 2 or 3 is Easy, 4 or more is Intermediate.
+        ["div n=2", [64, 32, 16, 8], {"id": "div", "n": 2}, 4, 5],
+        ["div n=3", [486, 162, 54, 18], {"id": "div", "n": 3}, 6, 5],
+        ["div n=4", [2048, 512, 128, 32], {"id": "div", "n": 4}, 8, 9],
+        ["div n=5", [1250, 250, 50, 10], {"id": "div", "n": 5}, 2, 9],
+        ["div n=6 (Messy)", [2592, 432, 72, 12], {"id": "div", "n": 6}, 2, 10],
+        ["div n=7 (Messy)", [2401, 343, 49, 7], {"id": "div", "n": 7}, 1, 10],
+        ["div n=10 (round, not Messy)", [10000, 1000, 100, 10], {"id": "div", "n": 10}, 1, 9],
+        ["div n=2 with negative terms", [-64, -32, -16, -8], {"id": "div", "n": 2}, -4, 5],
+        ["div n=2 zero chain", [0, 0, 0, 0], {"id": "div", "n": 2}, 0, 5],
+        # fibonacci: only (1, 1) and (0, 1) starts are canonical.
+        ["fibonacci 1, 1 (canonical)", [1, 1, 2, 3, 5], {"id": "fibonacci"}, 8, 5],
+        ["fibonacci 0, 1 (canonical)", [0, 1, 1, 2, 3], {"id": "fibonacci"}, 5, 5],
+        ["fibonacci 1, 1 with 4 terms", [1, 1, 2, 3], {"id": "fibonacci"}, 5, 5],
+        ["fibonacci 1, 2 (later slice, not canonical)", [1, 2, 3, 5, 8], {"id": "fibonacci"}, 13, 9],
+        ["fibonacci 1, 0 (not canonical)", [1, 0, 1, 1, 2], {"id": "fibonacci"}, 3, 9],
+        ["fibonacci 2, 3", [2, 3, 5, 8, 13], {"id": "fibonacci"}, 21, 10],
+        ["fibonacci 3, 4", [3, 4, 7, 11, 18, 29], {"id": "fibonacci"}, 47, 10],
+        ["fibonacci 0, 0 (degenerate)", [0, 0, 0, 0], {"id": "fibonacci"}, 0, 9],
+        ["fibonacci with negative terms", [-1, -1, -2, -3, -5], {"id": "fibonacci"}, -8, 9],
+        ["fibonacci canonical, 8 terms", [1, 1, 2, 3, 5, 8, 13, 21], {"id": "fibonacci"}, 34, 6],
+        ["fibonacci 0, 1, 8 terms", [0, 1, 1, 2, 3, 5, 8, 13], {"id": "fibonacci"}, 21, 6],
+        ["fibonacci 21, 34 (Large)", [21, 34, 55, 89, 144], {"id": "fibonacci"}, 233, 11],
+        # square and cube: only t[0] of 1 is canonical.
+        ["square from 1", [1, 4, 9, 16], {"id": "square"}, 25, 6],
+        ["square from 1, 8 terms", [1, 4, 9, 16, 25, 36, 49, 64], {"id": "square"}, 81, 6],
+        ["square from 4", [4, 9, 16, 25], {"id": "square"}, 36, 10],
+        ["square from 9", [9, 16, 25, 36], {"id": "square"}, 49, 10],
+        ["square, answer 100 (Large, round)", [36, 49, 64, 81], {"id": "square"}, 100, 10],
+        ["square from 81 (Large and Non-round)", [81, 100, 121, 144], {"id": "square"}, 169, 11],
+        ["square from 100", [100, 121, 144, 169], {"id": "square"}, 196, 11],
+        ["cube from 1", [1, 8, 27, 64], {"id": "cube"}, 125, 11],
+        ["cube from 1, 8 terms", [1, 8, 27, 64, 125, 216, 343, 512], {"id": "cube"}, 729, 11],
+        ["cube from 8 (not canonical)", [8, 27, 64, 125], {"id": "cube"}, 216, 15],
+        ["cube, answer 1000 (round)", [216, 343, 512, 729], {"id": "cube"}, 1000, 14],
+        ["cube from 125", [125, 216, 343, 512], {"id": "cube"}, 729, 15],
+        ["cube from 729", [729, 1000, 1331, 1728], {"id": "cube"}, 2197, 15],
+        # alt_add: the number of steps that are 10 or more decides the tier, the order does not.
+        ["alt_add 2, 3", [5, 7, 10, 12, 15, 17], {"id": "alt_add", "x": 2, "y": 3}, 20, 9],
+        ["alt_add 2, 3 with 4 terms (rating accepts 4)", [5, 7, 10, 12], {"id": "alt_add", "x": 2, "y": 3}, 15, 9],
+        ["alt_add 1, 1", [1, 2, 3, 4, 5], {"id": "alt_add", "x": 1, "y": 1}, 6, 9],
+        ["alt_add 9, 9 (Messy)", [0, 9, 18, 27, 36], {"id": "alt_add", "x": 9, "y": 9}, 45, 11],
+        ["alt_add 10, 5", [0, 10, 15, 25, 30], {"id": "alt_add", "x": 10, "y": 5}, 40, 13],
+        ["alt_add 5, 10 (order does not matter)", [0, 5, 15, 20, 30], {"id": "alt_add", "x": 5, "y": 10}, 35, 14],
+        ["alt_add 9, 10", [0, 9, 19, 28, 38], {"id": "alt_add", "x": 9, "y": 10}, 47, 15],
+        ["alt_add 10, 9", [0, 10, 19, 29, 38], {"id": "alt_add", "x": 10, "y": 9}, 48, 15],
+        ["alt_add 10, 10", [0, 10, 20, 30, 40], {"id": "alt_add", "x": 10, "y": 10}, 50, 17],
+        ["alt_add 10, 20", [10, 20, 40, 50, 70], {"id": "alt_add", "x": 10, "y": 20}, 80, 17],
+        ["alt_add 1000, 1000", [0, 1000, 2000, 3000, 4000], {"id": "alt_add", "x": 1000, "y": 1000}, 5000, 18],
+        ["alt_add 12, 5", [10, 22, 27, 39, 44], {"id": "alt_add", "x": 12, "y": 5}, 56, 15],
+        # growing_add: only (1, 1) is Intermediate, delta of 1 to 4 is Advanced, delta of 5 or more is Expert.
+        ["growing_add 1, 1", [2, 3, 5, 8, 12], {"id": "growing_add", "first": 1, "delta": 1}, 17, 9],
+        ["growing_add 1, 1 with a larger answer", [6, 7, 9, 12, 16, 21], {"id": "growing_add", "first": 1, "delta": 1}, 27, 10],
+        ["growing_add 2, 2", [3, 5, 9, 15, 23, 33], {"id": "growing_add", "first": 2, "delta": 2}, 45, 14],
+        ["growing_add 1, 4 (largest Advanced delta)", [0, 1, 6, 15, 28], {"id": "growing_add", "first": 1, "delta": 4}, 45, 14],
+        ["growing_add 1, 5 (smallest Expert delta)", [0, 1, 7, 18, 34], {"id": "growing_add", "first": 1, "delta": 5}, 55, 18],
+        ["growing_add 5, 5", [5, 10, 20, 35, 55], {"id": "growing_add", "first": 5, "delta": 5}, 80, 17],
+        ["growing_add 2, 1 (first not 1)", [0, 2, 5, 9, 14], {"id": "growing_add", "first": 2, "delta": 1}, 20, 13],
+        ["growing_add 3, 1", [1, 4, 8, 13, 19, 26, 34], {"id": "growing_add", "first": 3, "delta": 1}, 43, 14],
+        ["growing_add 1, 2 (delta not 1)", [0, 1, 4, 9, 16], {"id": "growing_add", "first": 1, "delta": 2}, 25, 14],
+        ["growing_add 6, 1 (Messy)", [0, 6, 13, 21, 30], {"id": "growing_add", "first": 6, "delta": 1}, 40, 14],
+        ["growing_add 1, 1000", [0, 1, 1002, 3003, 6004], {"id": "growing_add", "first": 1, "delta": 1000}, 10005, 19],
+        # mul_add: Advanced only for m = 2 and n at most 9.
+        ["mul_add 2, 1", [3, 7, 15, 31, 63], {"id": "mul_add", "m": 2, "n": 1}, 127, 15],
+        ["mul_add 2, 1 with 4 terms (rating accepts 4)", [3, 7, 15, 31], {"id": "mul_add", "m": 2, "n": 1}, 63, 14],
+        ["mul_add 2, 5", [2, 9, 23, 51, 107], {"id": "mul_add", "m": 2, "n": 5}, 219, 15],
+        ["mul_add 2, 9 (largest Advanced n, Messy)", [0, 9, 27, 63, 135], {"id": "mul_add", "m": 2, "n": 9}, 279, 16],
+        ["mul_add 2, 10 (smallest Expert n)", [3, 16, 42, 94, 198], {"id": "mul_add", "m": 2, "n": 10}, 406, 19],
+        ["mul_add 3, 1 (smallest Expert m)", [0, 1, 4, 13, 40], {"id": "mul_add", "m": 3, "n": 1}, 121, 19],
+        ["mul_add 3, 10", [2, 16, 58, 184, 562], {"id": "mul_add", "m": 3, "n": 10}, 1696, 19],
+        ["mul_add 6, 1 (Messy, highest rating)", [0, 1, 7, 43, 259], {"id": "mul_add", "m": 6, "n": 1}, 1555, 20],
+    ]
+
+
+## Known non-monotonic boundaries (Requirement 2.18): [label, terms A, rule A, next A, d A, terms B, rule B, next B, d B].
+## B has a larger parameter or a smaller answer than A and rates lower, except the last row, which rises.
+func _rv_known_drops() -> Array:
+    return [
+        ["round step 19 to 20 loses the tier (-5)", [5, 24, 43, 62], {"id": "add", "n": 19}, 81, 7, [5, 25, 45, 65], {"id": "add", "n": 20}, 85, 2],
+        ["round step 29 to 30", [0, 29, 58, 87], {"id": "add", "n": 29}, 116, 8, [0, 30, 60, 90], {"id": "add", "n": 30}, 120, 2],
+        ["round step 39 to 40", [0, 39, 78, 117], {"id": "add", "n": 39}, 156, 8, [0, 40, 80, 120], {"id": "add", "n": 40}, 160, 2],
+        ["round step 49 to 50", [0, 49, 98, 147], {"id": "add", "n": 49}, 196, 8, [0, 50, 100, 150], {"id": "add", "n": 50}, 200, 2],
+        ["round step 11 to 20", [0, 11, 22, 33], {"id": "add", "n": 11}, 44, 7, [0, 20, 40, 60], {"id": "add", "n": 20}, 80, 1],
+        ["parameter 9 to 10 loses Messy (-1)", [1, 10, 19, 28, 37], {"id": "add", "n": 9}, 46, 3, [1, 11, 21, 31, 41], {"id": "add", "n": 10}, 51, 2],
+        ["mul 9 to 10 loses Messy and Non-round", [1, 9, 81, 729], {"id": "mul", "n": 9}, 6561, 16, [1, 10, 100, 1000], {"id": "mul", "n": 10}, 10000, 14],
+        ["answer 29 to 30 loses Non-round (-1)", [1, 8, 15, 22], {"id": "add", "n": 7}, 29, 3, [2, 9, 16, 23], {"id": "add", "n": 7}, 30, 2],
+        ["answer 109 to 110 loses Non-round", [105, 106, 107, 108], {"id": "add", "n": 1}, 109, 3, [106, 107, 108, 109], {"id": "add", "n": 1}, 110, 2],
+        ["a larger sub step lowers the answer (-1)", [450, 445, 440, 435, 430], {"id": "sub", "n": 5}, 425, 3, [450, 400, 350, 300, 250], {"id": "sub", "n": 50}, 200, 2],
+        ["later slice of fibonacci rises (+4, not a fall)", [1, 1, 2, 3, 5], {"id": "fibonacci"}, 8, 5, [1, 2, 3, 5, 8], {"id": "fibonacci"}, 13, 9],
+    ]
+
+
+## Literal inputs that must give -1, one defect each: [label, terms, rule].
+func _rv_invalid_rows() -> Array:
+    return [
+        ["3 terms", [1, 2, 3], {"id": "add", "n": 1}],
+        ["9 terms", [1, 2, 3, 4, 5, 6, 7, 8, 9], {"id": "add", "n": 1}],
+        ["no terms", [], {"id": "add", "n": 1}],
+        ["float item", [1, 2.0, 3, 4], {"id": "add", "n": 1}],
+        ["string item", [1, "2", 3, 4], {"id": "add", "n": 1}],
+        ["null item", [1, null, 3, 4], {"id": "add", "n": 1}],
+        ["bool item", [1, true, 3, 4], {"id": "add", "n": 1}],
+        ["nested array item", [1, [2], 3, 4], {"id": "add", "n": 1}],
+        ["item above MAX_ABS_VALUE", [1000001, 1000002, 1000003, 1000004], {"id": "add", "n": 1}],
+        ["add: a term breaks the rule", [1, 2, 3, 5], {"id": "add", "n": 1}],
+        ["mul: a term breaks the rule", [3, 6, 12, 25], {"id": "mul", "n": 2}],
+        ["unknown rule id", [1, 2, 3, 4], {"id": "pow", "n": 1}],
+        ["rule id in capitals", [1, 2, 3, 4], {"id": "ADD", "n": 1}],
+        ["missing rule id", [1, 2, 3, 4], {"n": 1}],
+        ["missing parameter", [1, 2, 3, 4], {"id": "add"}],
+        ["extra parameter", [1, 2, 3, 4], {"id": "add", "n": 1, "m": 2}],
+        ["float parameter", [1, 2, 3, 4], {"id": "add", "n": 1.0}],
+        ["string parameter", [1, 2, 3, 4], {"id": "add", "n": "1"}],
+        ["add n=0 (terms follow it)", [5, 5, 5, 5], {"id": "add", "n": 0}],
+        ["add n=1001 (terms follow it)", [0, 1001, 2002, 3003], {"id": "add", "n": 1001}],
+        ["mul n=1 (terms follow it)", [3, 3, 3, 3], {"id": "mul", "n": 1}],
+        ["div n=1 (terms follow it)", [3, 3, 3, 3], {"id": "div", "n": 1}],
+        ["mul_add m=1 (terms follow it)", [0, 1, 2, 3], {"id": "mul_add", "m": 1, "n": 1}],
+        ["div: the next term is not exact", [8, 4, 2, 1], {"id": "div", "n": 2}],
+        ["div: a term is not exact", [10, 5, 2, 1], {"id": "div", "n": 2}],
+        ["square start is not a perfect square", [2, 5, 10, 17], {"id": "square"}],
+        ["square start 0", [0, 1, 4, 9], {"id": "square"}],
+        ["cube start 0", [0, 1, 8, 27], {"id": "cube"}],
+        ["cube start is not a perfect cube", [2, 9, 28, 65], {"id": "cube"}],
+        ["fibonacci: a term breaks the rule", [1, 1, 2, 4], {"id": "fibonacci"}],
+        ["add: the next term is above MAX_ABS_VALUE", [999997, 999998, 999999, 1000000], {"id": "add", "n": 1}],
+        ["mul: the next term is above MAX_ABS_VALUE", [125000, 250000, 500000, 1000000], {"id": "mul", "n": 2}],
+    ]
+
+
+## "" when one literal row holds: arithmetic, the next term, the literal rating, the reference, repeatability, no change.
+func _rv_literal_problem(label: String, terms: Array, rule: Dictionary, next: int, expected: int, arithmetic: int = -1) -> String:
+    if arithmetic >= 0 and arithmetic != expected:
+        return "%s: table literals disagree, parts add up to %d but d is %d" % [label, arithmetic, expected]
     var before: String = var_to_str([terms, rule])
+    var produced: Dictionary = PuzzleBank.compute_next_term(terms, rule)
+    if not produced["ok"] or int(produced["value"]) != next:
+        return "%s: compute_next_term gave %s, expected %d" % [label, str(produced), next]
+    var reference: int = _rv_rating(rule, terms, next)
+    if reference != expected:
+        return "%s: reference rating %d differs from the literal %d" % [label, reference, expected]
     var first: int = PuzzleBank.rubric_rating(terms, rule)
     var second: int = PuzzleBank.rubric_rating(terms, rule)
     if first != expected:
-        return "rubric_rating gave %d, expected %d" % [first, expected]
+        return "%s: rubric_rating gave %d, expected %d" % [label, first, expected]
     if second != first:
-        return "second call gave %d, first gave %d" % [second, first]
-    if var_to_str([terms, rule]) != before or terms != terms_copy or rule != rule_copy:
-        return "rubric_rating changed its arguments"
+        return "%s: second call gave %d, first gave %d" % [label, second, first]
+    if var_to_str([terms, rule]) != before:
+        return "%s: rubric_rating changed its arguments" % label
     return ""
 
 
 func test_rubric_examples() -> void:
-    var examples: Array = _re_examples()
-    check("Rubric examples: %d worked examples present" % examples.size(), examples.size() == RE_EXAMPLE_COUNT, "found %d" % examples.size())
+    var examples: Array = _rv_worked_examples()
+    check("Rubric v2: %d worked examples present" % RV_EXAMPLE_COUNT, examples.size() == RV_EXAMPLE_COUNT, "found %d" % examples.size())
     for entry in examples:
-        var problem: String = _re_problem(entry)
-        check("Rubric worked %s gives d = %d" % [entry[0], entry[7]], problem.is_empty(), problem)
-    var rows: Array = _re_tier_rows()
-    var row_tiers: Array[int] = []
+        var problem: String = _rv_literal_problem(entry[0], entry[1], entry[2], entry[3], entry[8], int(entry[4]) + int(entry[5]) + int(entry[6]) + int(entry[7]))
+        check("Rubric v2 worked %s gives d = %d" % [entry[0], entry[8]], problem.is_empty(), problem)
+    var rows: Array = _rv_tier_rows()
     for entry in rows:
-        row_tiers.append(int(entry[3]))
-        var problem: String = _re_problem(entry)
-        check("Rubric tier table %s gives rating %d" % [entry[0], entry[7]], problem.is_empty(), problem)
-    var fibonacci: Array = ["fibonacci shares the square row (tier 9)", [1, 1, 2, 3, 5], {"id": "fibonacci"}, 9, 0, 0, 0, 9]
-    var fibonacci_problem: String = _re_problem(fibonacci)
-    check("Rubric tier table %s gives rating 9" % fibonacci[0], fibonacci_problem.is_empty(), fibonacci_problem)
-    check("Rubric tier table has 11 rows with tier bases 1, 5, 5, 9, 9, 13, 13, 13, 17, 17, 17", row_tiers == RE_TIER_ORDER, "rows gave %s" % str(row_tiers))
-    var non_decreasing: bool = RE_TIER_ORDER.size() == 11
-    for i in range(1, RE_TIER_ORDER.size()):
-        if RE_TIER_ORDER[i] < RE_TIER_ORDER[i - 1]:
-            non_decreasing = false
-    check("Rubric tier bases are non-decreasing along the table", non_decreasing, str(RE_TIER_ORDER))
+        var problem: String = _rv_literal_problem(entry[0], entry[1], entry[2], entry[3], entry[8], int(entry[4]) + int(entry[5]) + int(entry[6]) + int(entry[7]))
+        check("Rubric v2 tier table %s gives d = %d" % [entry[0], entry[8]], problem.is_empty(), problem)
+    # Tier order, per rule id: the bases of the decision table rows never fall from one row to the next.
+    var expected_bases: Dictionary = {
+        "add": [1, 5], "sub": [1, 5], "mul": [5, 9, 13], "div": [5, 9], "fibonacci": [5, 9], "square": [5, 9],
+        "cube": [9, 13], "alt_add": [9, 13, 17], "growing_add": [9, 13, 17], "mul_add": [13, 17],
+    }
+    var row_bases: Dictionary = {}
+    for entry in rows:
+        var rule_id: String = entry[2]["id"]
+        if not row_bases.has(rule_id):
+            row_bases[rule_id] = []
+        if not (row_bases[rule_id] as Array).has(entry[4]):
+            row_bases[rule_id].append(entry[4])
+    for rule_id in expected_bases.keys():
+        var bases: Array = row_bases.get(rule_id, [])
+        var non_decreasing: bool = true
+        for index in range(1, bases.size()):
+            if int(bases[index]) < int(bases[index - 1]):
+                non_decreasing = false
+        check("Rubric v2 tier order %s: row bases %s never fall" % [rule_id, str(expected_bases[rule_id])], bases == expected_bases[rule_id] and non_decreasing, "rows gave %s" % str(bases))
+    var full_order: Array = []
+    for rule_id in ["add", "mul", "div", "fibonacci", "square", "cube", "alt_add", "growing_add", "mul_add"]:
+        full_order.append_array(expected_bases[rule_id])
+    check("Rubric v2 tier order: the table bases listed in design.md are 1, 5, 5, 9, 13, 5, 9, 5, 9, 5, 9, 9, 13, 9, 13, 17, 9, 13, 17, 13, 17", full_order == [1, 5, 5, 9, 13, 5, 9, 5, 9, 5, 9, 9, 13, 9, 13, 17, 9, 13, 17, 13, 17], str(full_order))
+
+
+func test_rubric_v2_boundaries() -> void:
+    var problems: Array[String] = []
+    var rows: Array = _rv_boundary_rows()
+    for entry in rows:
+        _rv_note(problems, _rv_literal_problem(entry[0], entry[1], entry[2], entry[3], entry[4]))
+    _rv_report("Rubric v2 boundaries: every tier predicate and every modifier threshold gives its literal rating", problems, rows.size())
+    var drops: Array = _rv_known_drops()
+    var drop_problems: Array[String] = []
+    for entry in drops:
+        _rv_note(drop_problems, _rv_literal_problem("%s (A)" % entry[0], entry[1], entry[2], entry[3], entry[4]))
+        _rv_note(drop_problems, _rv_literal_problem("%s (B)" % entry[0], entry[5], entry[6], entry[7], entry[8]))
+    _rv_report("Rubric v2 known non-monotonic boundaries (Requirement 2.18): both inputs of every example give their literal ratings", drop_problems, drops.size() * 2)
+    var changes: Array = []
+    for entry in drops:
+        changes.append(int(entry[8]) - int(entry[4]))
+    check("Rubric v2 known boundaries: the changes are -5, -6, -6, -6, -6, -1, -2, -1, -1, -1 and +4", changes == [-5, -6, -6, -6, -6, -1, -2, -1, -1, -1, 4], str(changes))
+    # Invalid input.
+    var invalid_problems: Array[String] = []
+    for entry in _rv_invalid_rows():
+        var before: String = var_to_str([entry[1], entry[2]])
+        var actual: int = PuzzleBank.rubric_rating(entry[1], entry[2])
+        if actual != -1:
+            _rv_note(invalid_problems, "%s gave %d instead of -1" % [entry[0], actual])
+        if var_to_str([entry[1], entry[2]]) != before:
+            _rv_note(invalid_problems, "%s changed its arguments" % entry[0])
+    _rv_report("Rubric v2 invalid input gives -1 and leaves the arguments unchanged", invalid_problems, _rv_invalid_rows().size())
+
+
+## The rating reads only terms and rule (Requirement 2.16). Every shipped puzzle is rated again after each
+## other field is changed: answer, question, options, hints and stored rating. The validator does notice
+## the changes of `a`, `q` and `o`, so the unchanged rating is not a vacuous result.
+func test_rubric_reads_only_terms_and_rule() -> void:
+    var problems: Array[String] = []
+    var noticed: int = 0
+    var rated: int = 0
+    var bank: Dictionary = PuzzleBank.get_bank()
+    for level in PuzzleBank.LEVELS:
+        for puzzle in bank[level]:
+            var base_rating: int = PuzzleBank.rubric_rating(puzzle["terms"], puzzle["rule"])
+            var variants: Array = [
+                {"a": int(puzzle["a"]) + 1}, {"a": -int(puzzle["a"]) - 7}, {"a": 0},
+                {"q": "not the question"}, {"o": [1, 2, 3, 4]}, {"o": [int(puzzle["a"]), 0, -1, -2]},
+                {"hint": ""}, {"hint": "The answer is %d." % int(puzzle["a"])}, {"hint_sw": "Jibu ni zaidi."}, {"d": 99}, {"d": 1},
+            ]
+            for variant in variants:
+                var changed: Dictionary = puzzle.duplicate(true)
+                changed.merge(variant, true)
+                rated += 1
+                var actual: int = PuzzleBank.rubric_rating(changed["terms"], changed["rule"])
+                if actual != base_rating:
+                    _rv_note(problems, "%s with %s: rating %d, was %d" % [level, str(variant.keys()), actual, base_rating])
+                if (variant.has("a") or variant.has("q") or variant.has("o")) and not PuzzleBank.validate_puzzle(changed, level).is_empty():
+                    noticed += 1
+    _rv_report("Rubric v2 rating ignores a, q, o, hints and d for all shipped puzzles", problems, rated)
+    check("Rubric v2 independence is not vacuous: the validator reports the changed a, q and o fields", noticed > 0, "validator noticed %d changes" % noticed)
+
+
+## ---------------------------------------------------------------------------
+## TOO_FEW_TERMS and NEAR_DUPLICATE tests (task 6.11). Validates: Requirements 3.17, 3.18.
+## ---------------------------------------------------------------------------
+## A valid puzzle for `rule` and `terms`. The answer comes from the test-local reference unless `answer` is given.
+func _nd_puzzle(rule: Dictionary, terms: Array, level: String, answer: int = -999999999) -> Dictionary:
+    var correct: int = int(_p10_ref_step(rule["id"], rule, terms)["value"])
+    var stored: int = correct if answer == -999999999 else answer
+    return {
+        "q": _p10_question(terms),
+        "terms": terms.duplicate(),
+        "a": stored,
+        "o": [stored, stored + 1, stored + 2, stored + 3],
+        "hint": "Look at the pattern.",
+        "hint_sw": "Angalia mfumo.",
+        "d": int(P3_BANDS[level][0]),
+        "rule": rule.duplicate(),
+    }
+
+
+## A bank with the given puzzles: entries are [level, rule, terms]. Levels without entries stay empty.
+func _nd_bank(entries: Array) -> Dictionary:
+    var bank: Dictionary = {}
+    for level in PuzzleBank.LEVELS:
+        bank[level] = []
+    for entry in entries:
+        bank[entry[0]].append(_nd_puzzle(entry[1], entry[2], entry[0]))
+    return bank
+
+
+func _nd_signature(errors: Array) -> Array:
+    var items: Array = []
+    for issue in errors:
+        items.append("%s %s[%d] %s" % [issue["code"], issue["level"], int(issue["index"]), issue["field"]])
+    items.sort()
+    return items
+
+
+## The near-duplicate errors as [later level, later index, earlier "level[index]", reason text].
+func _nd_near_errors(errors: Array) -> Array:
+    var found: Array = []
+    for issue in errors:
+        if issue["code"] != "NEAR_DUPLICATE":
+            continue
+        var message: String = issue["message"]
+        var prefix: String = "Near-duplicate of "
+        var colon: int = message.find(":")
+        var earlier: String = message.substr(prefix.length(), colon - prefix.length()) if message.begins_with(prefix) and colon > 0 else "?"
+        found.append([issue["level"], int(issue["index"]), earlier, message.substr(colon + 1).strip_edges() if colon > 0 else message, issue["field"]])
+    return found
+
+
+## One regression case. `expected` rows are [later level, later index, earlier level, earlier index, reason fragment].
+## `others` are the other validation errors that the fixture is expected to report, as signatures.
+func _nd_run(name: String, entries: Array, expected: Array, others: Array = []) -> void:
+    var bank: Dictionary = _nd_bank(entries)
+    var before: String = var_to_str(bank)
+    var errors: Array = PuzzleBank.validate_bank(bank, 0, 15)
+    var again: Array = PuzzleBank.validate_bank(bank, 0, 15)
+    var near: Array = _nd_near_errors(errors)
+    var problems: Array[String] = []
+    if near.size() != expected.size():
+        problems.append("%d near-duplicate error(s), expected %d: %s" % [near.size(), expected.size(), str(near)])
+    for row in expected:
+        var earlier: String = "%s[%d]" % [row[2], row[3]]
+        var matches: int = 0
+        for found in near:
+            if found[0] == row[0] and found[1] == row[1] and found[2] == earlier and str(found[3]).contains(row[4]) and found[4] == "terms":
+                matches += 1
+        if matches != 1:
+            problems.append("expected exactly one error on %s[%d] naming %s with '%s', found %d in %s" % [row[0], row[1], earlier, row[4], matches, str(near)])
+    var other_signatures: Array = []
+    for item in _nd_signature(errors):
+        if not str(item).begins_with("NEAR_DUPLICATE"):
+            other_signatures.append(item)
+    var sorted_others: Array = others.duplicate()
+    sorted_others.sort()
+    if other_signatures != sorted_others:
+        problems.append("other errors %s, expected %s" % [str(other_signatures), str(sorted_others)])
+    if var_to_str(errors) != var_to_str(again):
+        problems.append("two calls gave different errors")
+    if var_to_str(bank) != before:
+        problems.append("validate_bank changed the bank")
+    check("Near-duplicate %s" % name, problems.is_empty(), "; ".join(problems))
+
+
+func test_v2_too_few_terms() -> void:
+    check("MIN_TERMS_BY_RULE lists alt_add, growing_add and mul_add with 5 and nothing else", var_to_str(PuzzleBank.MIN_TERMS_BY_RULE) == var_to_str({"alt_add": 5, "growing_add": 5, "mul_add": 5}), var_to_str(PuzzleBank.MIN_TERMS_BY_RULE))
+    var alt_rule: Dictionary = {"id": "alt_add", "x": 2, "y": 3}
+    var growing_rule: Dictionary = {"id": "growing_add", "first": 1, "delta": 1}
+    var mul_add_rule: Dictionary = {"id": "mul_add", "m": 2, "n": 1}
+    # [name, rule, terms, level, expected signatures]
+    var cases: Array = [
+        ["alt_add x=2 y=3 [5, 7, 10, 12], a = 15 (design example)", alt_rule, [5, 7, 10, 12], "intermediate", ["TOO_FEW_TERMS terms"]],
+        ["alt_add with 5 terms", alt_rule, [5, 7, 10, 12, 15], "intermediate", []],
+        ["alt_add with 8 terms", alt_rule, [5, 7, 10, 12, 15, 17, 20, 22], "intermediate", []],
+        ["growing_add with 4 terms", growing_rule, [2, 3, 5, 8], "intermediate", ["TOO_FEW_TERMS terms"]],
+        ["growing_add with 5 terms", growing_rule, [2, 3, 5, 8, 12], "intermediate", []],
+        ["mul_add with 4 terms", mul_add_rule, [3, 7, 15, 31], "advanced", ["TOO_FEW_TERMS terms"]],
+        ["mul_add with 5 terms", mul_add_rule, [3, 7, 15, 31, 63], "advanced", []],
+        ["add with 4 terms", {"id": "add", "n": 2}, [2, 4, 6, 8], "beginner", []],
+        ["sub with 4 terms", {"id": "sub", "n": 10}, [100, 90, 80, 70], "beginner", []],
+        ["mul with 4 terms", {"id": "mul", "n": 2}, [3, 6, 12, 24], "easy", []],
+        ["div with 4 terms", {"id": "div", "n": 2}, [64, 32, 16, 8], "easy", []],
+        ["square with 4 terms", {"id": "square"}, [1, 4, 9, 16], "easy", []],
+        ["cube with 4 terms", {"id": "cube"}, [1, 8, 27, 64], "intermediate", []],
+        ["fibonacci with 4 terms", {"id": "fibonacci"}, [1, 1, 2, 3], "easy", []],
+    ]
+    for entry in cases:
+        var puzzle: Dictionary = _nd_puzzle(entry[1], entry[2], entry[3])
+        var before: String = var_to_str(puzzle)
+        var signature: Array = _vc_signature(PuzzleBank.validate_puzzle(puzzle, entry[3]))
+        check("TOO_FEW_TERMS %s" % entry[0], signature == entry[4] and var_to_str(puzzle) == before, "got %s" % str(signature))
+    # The answer is still checked: a 4-term alt_add with a wrong answer reports both errors.
+    var wrong: Dictionary = _nd_puzzle(alt_rule, [5, 7, 10, 12], "intermediate", 16)
+    var wrong_signature: Array = _vc_signature(PuzzleBank.validate_puzzle(wrong, "intermediate"))
+    wrong_signature.sort()
+    check("TOO_FEW_TERMS with a wrong answer still reports ANSWER_MISMATCH", wrong_signature == ["ANSWER_MISMATCH a", "TOO_FEW_TERMS terms"], str(wrong_signature))
+    # TOO_FEW_TERMS is a validation rule only: the math functions and the rating accept 4 terms.
+    for entry in [[alt_rule, [5, 7, 10, 12], 15, 9], [growing_rule, [2, 3, 5, 8], 12, 9], [mul_add_rule, [3, 7, 15, 31], 63, 14]]:
+        var follows: Array = PuzzleBank.check_terms_follow_rule(entry[1], entry[0])
+        var next: Dictionary = PuzzleBank.compute_next_term(entry[1], entry[0])
+        check("4 terms of %s: check_terms_follow_rule, compute_next_term and rubric_rating still accept them" % entry[0]["id"], follows.is_empty() and next["ok"] and int(next["value"]) == entry[2] and PuzzleBank.rubric_rating(entry[1], entry[0]) == entry[3], "%s %s %d" % [str(follows), str(next), PuzzleBank.rubric_rating(entry[1], entry[0])])
+    # A rule that fails the structure check reports its own errors and no TOO_FEW_TERMS.
+    var broken: Dictionary = _nd_puzzle(alt_rule, [5, 7, 10, 12], "intermediate", 15)
+    broken["rule"] = {"id": "alt_add", "x": 2}
+    check("4-term alt_add with a missing parameter reports no TOO_FEW_TERMS", not _vc_signature(PuzzleBank.validate_puzzle(broken, "intermediate")).has("TOO_FEW_TERMS terms"), str(_vc_signature(PuzzleBank.validate_puzzle(broken, "intermediate"))))
+    # Shipped bank: every alt_add, growing_add and mul_add puzzle has at least 5 terms.
+    var short_shipped: Array = []
+    for level in PuzzleBank.LEVELS:
+        var puzzles: Array = PuzzleBank.get_bank()[level]
+        for index in range(puzzles.size()):
+            var shipped_rule: String = puzzles[index]["rule"]["id"]
+            if PuzzleBank.MIN_TERMS_BY_RULE.has(shipped_rule) and puzzles[index]["terms"].size() < int(PuzzleBank.MIN_TERMS_BY_RULE[shipped_rule]):
+                short_shipped.append("%s[%d]" % [level, index])
+    check("Shipped bank: no alt_add, growing_add or mul_add puzzle has fewer than 5 terms", short_shipped.is_empty(), str(short_shipped))
+
+
+func test_v2_near_duplicates() -> void:
+    var mul_add_2_1: Dictionary = {"id": "mul_add", "m": 2, "n": 1}
+    var mul_add_2_3: Dictionary = {"id": "mul_add", "m": 2, "n": 3}
+    var mul_add_2_4: Dictionary = {"id": "mul_add", "m": 2, "n": 4}
+    var growing_1_1: Dictionary = {"id": "growing_add", "first": 1, "delta": 1}
+    # Flagged cases, from the regression table in design.md (fixture indexes, not bank indexes).
+    _nd_run("same differences, shifted: advanced mul_add 2,1 and 2,3", [["advanced", mul_add_2_1, [3, 7, 15, 31, 63]], ["advanced", mul_add_2_3, [1, 5, 13, 29, 61]]], [["advanced", 1, "advanced", 0, "same differences [4, 8, 16, 32]"]])
+    _nd_run("differences tail: a 4-term puzzle against two puzzles with the same differences", [["advanced", mul_add_2_1, [3, 7, 15, 31, 63]], ["advanced", mul_add_2_3, [1, 5, 13, 29, 61]], ["advanced", mul_add_2_4, [4, 12, 28, 60]]], [["advanced", 1, "advanced", 0, "same differences [4, 8, 16, 32]"], ["advanced", 2, "advanced", 0, "same differences [8, 16, 32]"], ["advanced", 2, "advanced", 1, "same differences [8, 16, 32]"]], ["TOO_FEW_TERMS advanced[2] terms"])
+    _nd_run("exact reverse: mul 6 and div 6", [["intermediate", {"id": "mul", "n": 6}, [2, 12, 72, 432]], ["intermediate", {"id": "div", "n": 6}, [2592, 432, 72, 12]]], [["intermediate", 1, "intermediate", 0, "reversed shared run of 5 values"]])
+    _nd_run("scaled mirror, scale 32: mul 4 [1, 4, 16, 64] and div 4 [2048, 512, 128, 32]", [["intermediate", {"id": "mul", "n": 4}, [1, 4, 16, 64]], ["intermediate", {"id": "div", "n": 4}, [2048, 512, 128, 32]]], [["intermediate", 1, "intermediate", 0, "mirror"]])
+    _nd_run("scaled mirror, scale 10: mul 5 [1, 5, 25, 125, 625] and div 5 [1250, 250, 50, 10]", [["intermediate", {"id": "mul", "n": 5}, [1, 5, 25, 125, 625]], ["intermediate", {"id": "div", "n": 5}, [1250, 250, 50, 10]]], [["intermediate", 1, "intermediate", 0, "mirror"]])
+    _nd_run("reversed chain: easy mul 2 [3, 6, 12, 24] and div 2 [96, 48, 24, 12, 6]", [["easy", {"id": "mul", "n": 2}, [3, 6, 12, 24]], ["easy", {"id": "div", "n": 2}, [96, 48, 24, 12, 6]]], [["easy", 1, "easy", 0, "reversed shared run of 5 values"]])
+    _nd_run("scaled mirror, scale 6: mul 3 [1, 3, 9, 27, 81] and div 3 [486, 162, 54, 18, 6]", [["easy", {"id": "mul", "n": 3}, [1, 3, 9, 27, 81]], ["easy", {"id": "div", "n": 3}, [486, 162, 54, 18, 6]]], [["easy", 1, "easy", 0, "mirror"]])
+    _nd_run("fibonacci overlap: [1, 1, 2, 3, 5] and [2, 3, 5, 8, 13]", [["intermediate", {"id": "fibonacci"}, [1, 1, 2, 3, 5]], ["intermediate", {"id": "fibonacci"}, [2, 3, 5, 8, 13]]], [["intermediate", 1, "intermediate", 0, "shared run of 4 values"]])
+    _nd_run("cross-level overlap: intermediate [2, 3, 5, 8, 13] and expert [2, 3, 5, 8, 12]", [["intermediate", {"id": "fibonacci"}, [2, 3, 5, 8, 13]], ["expert", growing_1_1, [2, 3, 5, 8, 12]]], [["expert", 0, "intermediate", 0, "shared run of 4 values"]])
+    _nd_run("cross-level overlap with two earlier puzzles: expert [2, 3, 5, 8, 12] names both", [["intermediate", {"id": "fibonacci"}, [1, 1, 2, 3, 5]], ["intermediate", {"id": "fibonacci"}, [2, 3, 5, 8, 13]], ["expert", growing_1_1, [2, 3, 5, 8, 12]]], [["intermediate", 1, "intermediate", 0, "shared run of 4 values"], ["expert", 0, "intermediate", 0, "shared run of 4 values"], ["expert", 0, "intermediate", 1, "shared run of 4 values"]])
+    _nd_run("square overlap: [1, 4, 9, 16] and [4, 9, 16, 25, 36]", [["intermediate", {"id": "square"}, [1, 4, 9, 16]], ["intermediate", {"id": "square"}, [4, 9, 16, 25, 36]]], [["intermediate", 1, "intermediate", 0, "shared run of 4 values"]])
+    _nd_run("flagged: add 2 [2, 4, 6, 8] and [4, 6, 8, 10] share a run of 4", [["beginner", {"id": "add", "n": 2}, [2, 4, 6, 8]], ["beginner", {"id": "add", "n": 2}, [4, 6, 8, 10]]], [["beginner", 1, "beginner", 0, "shared run of 4 values"]])
+    _nd_run("flagged: alt_add 2,3 and alt_add 3,2 with differences [3, 2, 3, 2] inside [2, 3, 2, 3, 2]", [["intermediate", {"id": "alt_add", "x": 2, "y": 3}, [5, 7, 10, 12, 15, 17]], ["intermediate", {"id": "alt_add", "x": 3, "y": 2}, [20, 23, 25, 28, 30]]], [["intermediate", 1, "intermediate", 0, "same differences [3, 2, 3, 2]"]])
+    _nd_run("cross-level exact terms: the same terms in two levels share a run", [["easy", {"id": "mul", "n": 2}, [3, 6, 12, 24]], ["intermediate", {"id": "mul", "n": 2}, [3, 6, 12, 24]]], [["intermediate", 0, "easy", 0, "shared run of 5 values"]])
+    # Not flagged.
+    _nd_run("not flagged: add 2 [2, 4, 6, 8] and [12, 14, 16, 18, 20]", [["easy", {"id": "add", "n": 2}, [2, 4, 6, 8]], ["easy", {"id": "add", "n": 2}, [12, 14, 16, 18, 20]]], [])
+    _nd_run("not flagged: mul 2 [3, 6, 12, 24] and [9, 18, 36, 72]", [["easy", {"id": "mul", "n": 2}, [3, 6, 12, 24]], ["easy", {"id": "mul", "n": 2}, [9, 18, 36, 72]]], [])
+    _nd_run("not flagged: mul 3 [4, 12, 36, 108] and div 3 [486, 162, 54, 18, 6] (6 and 4 do not divide)", [["easy", {"id": "mul", "n": 3}, [4, 12, 36, 108]], ["easy", {"id": "div", "n": 3}, [486, 162, 54, 18, 6]]], [])
+    _nd_run("not flagged: square [4, 9, 16, 25, 36] and [25, 36, 49, 64] (shared run of 3)", [["intermediate", {"id": "square"}, [4, 9, 16, 25, 36]], ["intermediate", {"id": "square"}, [25, 36, 49, 64]]], [])
+    _nd_run("not flagged: add 4 [3, 7, 11, 15, 19] and sub 4 [40, 36, 32, 28]", [["beginner", {"id": "add", "n": 4}, [3, 7, 11, 15, 19]], ["beginner", {"id": "sub", "n": 4}, [40, 36, 32, 28]]], [])
+    # A pair of exact duplicates is DUPLICATE_TERMS only. A puzzle with invalid terms or rule is skipped.
+    _nd_run("exact duplicate in one level is DUPLICATE_TERMS only", [["easy", {"id": "mul", "n": 2}, [3, 6, 12, 24]], ["easy", {"id": "mul", "n": 2}, [3, 6, 12, 24]]], [], ["DUPLICATE_TERMS easy[1] terms"])
+    var skipped: Dictionary = _nd_bank([["easy", {"id": "mul", "n": 2}, [3, 6, 12, 24]], ["intermediate", {"id": "mul", "n": 2}, [3, 6, 12, 24]]])
+    skipped["intermediate"][0]["rule"] = {"id": "mul", "n": 3}
+    var skipped_errors: Array = PuzzleBank.validate_bank(skipped, 0, 15)
+    check("A puzzle whose terms break its rule is skipped by the near-duplicate check", _nd_near_errors(skipped_errors).is_empty() and not skipped_errors.is_empty(), str(_nd_signature(skipped_errors)))
+    # The shipped bank has none (no false positives) and no other error.
+    var shipped_errors: Array = PuzzleBank.validate_bank()
+    check("Shipped bank: validate_bank() reports no NEAR_DUPLICATE, no TOO_FEW_TERMS and no other error", shipped_errors.is_empty(), str(_nd_signature(shipped_errors)))
+
+
+## Shipped bank and the rubric (Requirements 2.8, 2.17, 2.20): exact count, rating agreement, bands.
+func test_v2_shipped_bank_rubric() -> void:
+    var bank: Dictionary = PuzzleBank.get_bank()
+    var count_problems: Array[String] = []
+    var agreement: Array[String] = []
+    var bands: Array[String] = []
+    var total: int = 0
+    for level in PuzzleBank.LEVELS:
+        if bank[level].size() != PuzzleBank.PUZZLES_PER_LEVEL:
+            count_problems.append("%s has %d" % [level, bank[level].size()])
+        for index in range(bank[level].size()):
+            var puzzle: Dictionary = bank[level][index]
+            total += 1
+            var rating: int = PuzzleBank.rubric_rating(puzzle["terms"], puzzle["rule"])
+            var reference: int = _rv_rating(puzzle["rule"], puzzle["terms"], int(puzzle["a"]))
+            if rating != puzzle["d"] or reference != puzzle["d"]:
+                agreement.append("%s[%d] d=%s rubric_rating=%d reference=%d" % [level, index, str(puzzle["d"]), rating, reference])
+            if rating < P3_BANDS[level][0] or rating > P3_BANDS[level][1]:
+                bands.append("%s[%d] rating %d" % [level, index, rating])
+    check("Shipped bank has exactly %d puzzles in each of the 5 levels" % PuzzleBank.PUZZLES_PER_LEVEL, count_problems.is_empty() and total == 5 * PuzzleBank.PUZZLES_PER_LEVEL, "; ".join(count_problems))
+    check("Shipped bank: rubric_rating, the test-local reference and the stored d agree for all %d puzzles" % total, agreement.is_empty(), "; ".join(agreement))
+    check("Shipped bank: every rating is inside the band of its level", bands.is_empty(), "; ".join(bands))
+
+
+## Localization parity example test (task 8.2). Validates: Requirements 1.5, 7.1.
+## Expected keys and texts are literals copied from design.md ("Localization keys (added to both `en` and `sw`)").
+## The 17 pre-existing keys are listed by name only. The `en` and `sw` tables are read from the text of
+## main.gd (the `_tr()` dictionary literals), then cross-checked against a real `_tr()` call on an
+## instance that is never added to the tree. Limits: the parser reads one `"key": "value"` per line and
+## reports any other line inside the tables as an error. Values with a backslash or a quote are rejected.
+## Kiswahili texts are pending native-speaker review (Requirement 7.6, task 15.3).
+## No missing-key fallback behavior is tested here (that is Property 9, task 8.3).
+const PL_MAIN_PATH: String = "res://scripts/main.gd"
+const PL_LEVELS: Array[String] = ["beginner", "easy", "intermediate", "advanced", "expert"]
+const PL_EXISTING_KEYS: Array[String] = [
+    "subtitle", "daily", "instruction", "hint", "correct", "wrong", "next", "finish", "play_again",
+    "complete", "score", "excellent", "good", "try_again", "language", "question", "home",
+]
+## [key, English text, Kiswahili text] for the 19 keys added by task 8.1.
+const PL_REQUIRED: Array = [
+    ["choose_level", "CHOOSE YOUR LEVEL", "CHAGUA KIWANGO CHAKO"],
+    ["level_beginner", "BEGINNER", "MWANZO"],
+    ["level_easy", "EASY", "RAHISI"],
+    ["level_intermediate", "INTERMEDIATE", "WASTANI"],
+    ["level_advanced", "ADVANCED", "YA JUU"],
+    ["level_expert", "EXPERT", "MTAALAMU"],
+    ["level_desc_beginner", "One simple step each time.", "Hatua moja rahisi kila mara."],
+    ["level_desc_easy", "Bigger steps, multiplying or dividing by 2 or 3, and well-known patterns.", "Hatua kubwa zaidi, kuzidisha au kugawanya kwa 2 au 3, na mifumo maarufu."],
+    ["level_desc_intermediate", "Multiplying or dividing by 4 or more, squares, cubes, and steps that take turns or grow.", "Kuzidisha au kugawanya kwa 4 au zaidi, namba za mraba, namba za mchemraba, na hatua zinazopokezana au kuongezeka."],
+    ["level_desc_advanced", "Multiplying then adding, bigger cubes, large products and changing steps.", "Kuzidisha kisha kuongeza, namba kubwa za mchemraba, matokeo makubwa ya kuzidisha, na hatua zinazobadilika."],
+    ["level_desc_expert", "The toughest sequences. Think carefully.", "Mfuatano mgumu zaidi. Fikiria kwa makini."],
+    ["level_current", "Level: %s", "Kiwango: %s"],
+    ["change_level", "CHANGE LEVEL", "BADILISHA KIWANGO"],
+    ["back_home", "HOME", "NYUMBANI"],
+    ["round_unavailable", "No puzzles for this level yet.", "Hakuna vitendawili vya kiwango hiki bado."],
+    ["how_title", "HOW TO PLAY", "JINSI YA KUCHEZA"],
+    ["how_body", "Choose a level, then answer %d number-sequence puzzles. Pick one of four answers. Each correct answer earns 1 point. Use the hint if you get stuck.", "Chagua kiwango, kisha jibu vitendawili %d vya mfuatano wa namba. Chagua jibu moja kati ya manne. Kila jibu sahihi hupata alama 1. Tumia dokezo ukikwama."],
+    ["about_title", "ABOUT AFRIMIND", "KUHUSU AFRIMIND"],
+    ["about_body", "AfriMind is a collection of fun brain games designed to help you think, learn and challenge yourself. The Number Challenge has five levels, with %d puzzles in each round.", "AfriMind ni michezo ya kufikirisha inayokusaidia kujifunza na kujiburudisha. Changamoto ya Namba ina viwango vitano, na kila raundi ina mafumbo %d."],
+]
+const PL_REQUIRED_COUNT: int = 19
+const PL_EXISTING_COUNT: int = 17
+const PL_HELPER_EXAMPLE_COUNT: int = 11
+const PL_PARSER_SAMPLE: String = "func _tr(key: String) -> String:\n    var words = {\n        \"en\": {\n            # comment line\n            \"a\": \"A %d\",\n            \"b\": \"B\"\n        },\n        \"sw\": {\n            \"a\": \"X %d\",\n            \"b\": \"Y\"\n        }\n    }\n    return words[language].get(key, key)\n"
+
+
+## Reads the `en` and `sw` literals of `_tr()` from main.gd source text.
+## Returns {"en": Dictionary, "sw": Dictionary, "errors": Array}. A line that is not understood is an error.
+func _pl_parse_tables(source: String) -> Dictionary:
+    var result: Dictionary = {"en": {}, "sw": {}, "errors": []}
+    var errors: Array = result["errors"]
+    var lines: PackedStringArray = source.split("\n")
+    var start: int = -1
+    for i in range(lines.size()):
+        if lines[i].strip_edges().begins_with("func _tr("):
+            start = i
+            break
+    if start < 0:
+        errors.append("no _tr function found")
+        return result
+    var entry_regex: RegEx = RegEx.new()
+    entry_regex.compile("^\"([^\"]+)\":\\s*\"(.*)\",?$")
+    var current: String = ""
+    var seen: Dictionary = {}
+    for i in range(start + 1, lines.size()):
+        var line: String = lines[i].strip_edges()
+        if current.is_empty():
+            if line == "\"en\": {":
+                current = "en"
+            elif line == "\"sw\": {":
+                current = "sw"
+            elif line.begins_with("return ") or line.begins_with("func "):
+                break
+            continue
+        if line.is_empty() or line.begins_with("#"):
+            continue
+        if line.begins_with("}"):
+            current = ""
+            continue
+        var found: RegExMatch = entry_regex.search(line)
+        if found == null:
+            errors.append("unparsed line in %s: %s" % [current, line])
+            continue
+        var key: String = found.get_string(1)
+        var value: String = found.get_string(2)
+        if value.contains("\\") or value.contains("\""):
+            errors.append("unsupported escape or quote in %s.%s" % [current, key])
+            continue
+        if seen.has(current + ":" + key):
+            errors.append("duplicate key %s.%s" % [current, key])
+            continue
+        seen[current + ":" + key] = true
+        var table: Dictionary = result[current]
+        table[key] = value
+    if (result["en"] as Dictionary).is_empty():
+        errors.append("no en table found")
+    if (result["sw"] as Dictionary).is_empty():
+        errors.append("no sw table found")
+    return result
+
+
+## Ordered list of format specifiers such as "%d" and "%s" in `text`.
+func _pl_placeholders(text: String) -> Array:
+    var regex: RegEx = RegEx.new()
+    regex.compile("%[%a-zA-Z]")
+    var found: Array = []
+    for item: RegExMatch in regex.search_all(text):
+        found.append(item.get_string())
+    return found
+
+
+## Parity problems between two tables, sorted. Codes: MISSING_SW:key (in en only), MISSING_EN:key (in sw only),
+## EMPTY_EN:key, EMPTY_SW:key (blank after trimming), PLACEHOLDER:key (specifier lists differ; checked only
+## when both values are non-empty). An empty result means parity.
+func _pl_problems(en: Dictionary, sw: Dictionary) -> Array:
+    var problems: Array = []
+    for key: String in en:
+        var en_text: String = str(en[key])
+        if en_text.strip_edges().is_empty():
+            problems.append("EMPTY_EN:" + key)
+        if not sw.has(key):
+            problems.append("MISSING_SW:" + key)
+            continue
+        var sw_text: String = str(sw[key])
+        if not en_text.strip_edges().is_empty() and not sw_text.strip_edges().is_empty():
+            if _pl_placeholders(en_text) != _pl_placeholders(sw_text):
+                problems.append("PLACEHOLDER:" + key)
+    for key: String in sw:
+        if str(sw[key]).strip_edges().is_empty():
+            problems.append("EMPTY_SW:" + key)
+        if not en.has(key):
+            problems.append("MISSING_EN:" + key)
+    problems.sort()
+    return problems
+
+
+## Required-key problems: REQUIRED_MISSING_EN:key, REQUIRED_MISSING_SW:key, REQUIRED_EMPTY_EN:key, REQUIRED_EMPTY_SW:key.
+func _pl_required_problems(en: Dictionary, sw: Dictionary, keys: Array) -> Array:
+    var problems: Array = []
+    for key: String in keys:
+        for code: String in ["EN", "SW"]:
+            var table: Dictionary = en if code == "EN" else sw
+            if not table.has(key):
+                problems.append("REQUIRED_MISSING_%s:%s" % [code, key])
+            elif str(table[key]).strip_edges().is_empty():
+                problems.append("REQUIRED_EMPTY_%s:%s" % [code, key])
+    return problems
+
+
+func _pl_level_keys(level_id: String) -> Array:
+    return ["level_" + level_id, "level_desc_" + level_id]
+
+
+## "" when the entry [key, English, Kiswahili] matches the literal texts, and Kiswahili differs from both English and the key.
+func _pl_entry_problem(en: Dictionary, sw: Dictionary, entry: Array) -> String:
+    var key: String = entry[0]
+    var missing: Array = _pl_required_problems(en, sw, [key])
+    if not missing.is_empty():
+        return str(missing)
+    if str(en[key]) != str(entry[1]):
+        return "English text is '%s', expected '%s'" % [en[key], entry[1]]
+    if str(sw[key]) != str(entry[2]):
+        return "Kiswahili text is '%s', expected '%s'" % [sw[key], entry[2]]
+    if str(sw[key]) == str(en[key]) or str(sw[key]) == key:
+        return "Kiswahili text equals the English text or the key"
+    return ""
+
+
+## True when the values of `keys` in `table` are all different.
+func _pl_values_distinct(table: Dictionary, keys: Array) -> bool:
+    var seen: Dictionary = {}
+    for key: String in keys:
+        var text: String = str(table.get(key, ""))
+        if text.is_empty() or seen.has(text):
+            return false
+        seen[text] = true
+    return true
+
+
+## Keys where a real `_tr()` call (on an instance that is not in the tree) differs from the parsed value.
+func _pl_runtime_mismatches(tables: Dictionary) -> Array:
+    var mismatches: Array = []
+    var main_script: GDScript = load(PL_MAIN_PATH)
+    var instance: Control = main_script.new()
+    for code: String in ["en", "sw"]:
+        instance.set("language", code)
+        var table: Dictionary = tables[code]
+        for key: String in table:
+            var text: String = instance.call("_tr", key)
+            if text != str(table[key]):
+                mismatches.append("%s:%s" % [code, key])
+    instance.free()
+    return mismatches
+
+
+## Hand-made table pairs: [label, en, sw, expected sorted problems].
+func _pl_helper_examples() -> Array:
+    var base_en: Dictionary = {"a": "A %d", "b": "B"}
+    return [
+        ["matching pair has no problems", base_en, {"a": "X %d", "b": "Y"}, []],
+        ["two empty tables have no problems", {}, {}, []],
+        ["sw missing one key", base_en, {"a": "X %d"}, ["MISSING_SW:b"]],
+        ["sw has one extra key", base_en, {"a": "X %d", "b": "Y", "c": "Z"}, ["MISSING_EN:c"]],
+        ["sw empty value", base_en, {"a": "X %d", "b": ""}, ["EMPTY_SW:b"]],
+        ["sw blank value", base_en, {"a": "X %d", "b": "   "}, ["EMPTY_SW:b"]],
+        ["en empty value", {"a": "A %d", "b": ""}, {"a": "X %d", "b": "Y"}, ["EMPTY_EN:b"]],
+        ["placeholder %d against %s", base_en, {"a": "X %s", "b": "Y"}, ["PLACEHOLDER:a"]],
+        ["placeholder dropped in sw", base_en, {"a": "X", "b": "Y"}, ["PLACEHOLDER:a"]],
+        ["extra placeholder in sw", base_en, {"a": "X %d %s", "b": "Y"}, ["PLACEHOLDER:a"]],
+        ["three defects at once", base_en, {"a": "X %s", "c": "Z"}, ["MISSING_EN:c", "MISSING_SW:b", "PLACEHOLDER:a"]],
+    ]
+
+
+func test_localization_parity_examples() -> void:
+    var source: String = FileAccess.get_file_as_string(PL_MAIN_PATH)
+    check("Localization parity: main.gd source is readable", not source.is_empty())
+    var tables: Dictionary = _pl_parse_tables(source)
+    var en: Dictionary = tables["en"]
+    var sw: Dictionary = tables["sw"]
+    check("Localization parity: en and sw tables parse with no unparsed lines", (tables["errors"] as Array).is_empty(), str(tables["errors"]))
+    check("Localization parity: parsing main.gd twice gives equal tables", var_to_str(tables) == var_to_str(_pl_parse_tables(source)))
+    print("INFO localization key counts: en %d, sw %d" % [en.size(), sw.size()])
+    check("Localization parity: en and sw hold the same number of keys (at least %d)" % [PL_EXISTING_COUNT + PL_REQUIRED_COUNT], en.size() == sw.size() and en.size() >= PL_EXISTING_COUNT + PL_REQUIRED_COUNT, "en %d, sw %d" % [en.size(), sw.size()])
+    # Parser examples.
+    var sample: Dictionary = _pl_parse_tables(PL_PARSER_SAMPLE)
+    check("Localization parity: parser reads a small sample, skipping comments", (sample["errors"] as Array).is_empty() and sample["en"] == {"a": "A %d", "b": "B"} and sample["sw"] == {"a": "X %d", "b": "Y"}, str(sample))
+    var sample_crlf: Dictionary = _pl_parse_tables(PL_PARSER_SAMPLE.replace("\n", "\r\n"))
+    check("Localization parity: parser gives the same result for CRLF source", var_to_str(sample_crlf) == var_to_str(sample))
+    var bad_sample: Dictionary = _pl_parse_tables(PL_PARSER_SAMPLE.replace("\"b\": \"B\"", "\"b\": \"B\" + \"C\""))
+    check("Localization parity: parser reports a line it cannot read", (bad_sample["errors"] as Array).size() == 1, str(bad_sample["errors"]))
+    # Full-dictionary parity, both directions.
+    var before: String = var_to_str([en, sw])
+    var problems: Array = _pl_problems(en, sw)
+    check("Localization parity: every en key exists in sw", problems.filter(func(p: String) -> bool: return p.begins_with("MISSING_SW:")).is_empty(), str(problems))
+    check("Localization parity: every sw key exists in en", problems.filter(func(p: String) -> bool: return p.begins_with("MISSING_EN:")).is_empty(), str(problems))
+    check("Localization parity: no en or sw value is empty", problems.filter(func(p: String) -> bool: return p.begins_with("EMPTY_")).is_empty(), str(problems))
+    check("Localization parity: format placeholders agree between en and sw for every key", problems.filter(func(p: String) -> bool: return p.begins_with("PLACEHOLDER:")).is_empty(), str(problems))
+    check("Localization parity: the parity helper leaves its tables unchanged", var_to_str([en, sw]) == before)
+    # Required keys.
+    check("Localization parity: the literal required key list has %d entries" % PL_REQUIRED_COUNT, PL_REQUIRED.size() == PL_REQUIRED_COUNT, str(PL_REQUIRED.size()))
+    check("Localization parity: the literal existing key list has %d entries" % PL_EXISTING_COUNT, PL_EXISTING_KEYS.size() == PL_EXISTING_COUNT, str(PL_EXISTING_KEYS.size()))
+    for entry: Array in PL_REQUIRED:
+        var entry_problem: String = _pl_entry_problem(en, sw, entry)
+        check("Localization parity: required key %s exists in en and sw with the design.md text" % entry[0], entry_problem.is_empty(), entry_problem)
+    # Existing keys.
+    for key: String in PL_EXISTING_KEYS:
+        var existing_problems: Array = _pl_required_problems(en, sw, [key])
+        if existing_problems.is_empty() and _pl_placeholders(str(en[key])) != _pl_placeholders(str(sw[key])):
+            existing_problems.append("placeholders differ")
+        check("Localization parity: existing key %s exists in en and sw, non-empty, with matching placeholders" % key, existing_problems.is_empty(), str(existing_problems))
+    # Levels.
+    check("Localization parity: the level list is beginner, easy, intermediate, advanced, expert", PL_LEVELS == ["beginner", "easy", "intermediate", "advanced", "expert"], str(PL_LEVELS))
+    for level_id: String in PL_LEVELS:
+        var level_problems: Array = _pl_required_problems(en, sw, _pl_level_keys(level_id))
+        check("Localization parity: level %s has name and description keys in en and sw" % level_id, level_problems.is_empty(), str(level_problems))
+    var name_keys: Array = []
+    for level_id: String in PL_LEVELS:
+        name_keys.append("level_" + level_id)
+    check("Localization parity: the five level names are distinct in en", _pl_values_distinct(en, name_keys))
+    check("Localization parity: the five level names are distinct in sw", _pl_values_distinct(sw, name_keys))
+    # Cross-check against a real _tr() call.
+    var mismatches: Array = _pl_runtime_mismatches(tables)
+    check("Localization parity: _tr() on an instance returns the parsed text for every key in en and sw", mismatches.is_empty(), str(mismatches))
+    # The checker must detect defects: hand-made pairs with known expected problems.
+    var helper_examples: Array = _pl_helper_examples()
+    check("Localization parity: %d hand-made table pairs are present" % PL_HELPER_EXAMPLE_COUNT, helper_examples.size() == PL_HELPER_EXAMPLE_COUNT, str(helper_examples.size()))
+    for example: Array in helper_examples:
+        var example_before: String = var_to_str([example[1], example[2]])
+        var found: Array = _pl_problems(example[1], example[2])
+        check("Localization parity example: %s -> %s" % [example[0], str(example[3])], found == example[3] and var_to_str([example[1], example[2]]) == example_before, "got %s" % str(found))
+    var level_en: Dictionary = {}
+    var level_sw: Dictionary = {}
+    for level_id: String in PL_LEVELS:
+        for key: String in _pl_level_keys(level_id):
+            level_en[key] = "E " + key
+            level_sw[key] = "S " + key
+    check("Localization parity example: a complete hand-made level set has no required problems", _pl_required_problems(level_en, level_sw, _pl_level_keys("easy")).is_empty())
+    level_sw.erase("level_desc_easy")
+    level_en["level_expert"] = ""
+    check("Localization parity example: missing sw description for easy is reported", _pl_required_problems(level_en, level_sw, _pl_level_keys("easy")) == ["REQUIRED_MISSING_SW:level_desc_easy"])
+    check("Localization parity example: empty en name for expert is reported", _pl_required_problems(level_en, level_sw, _pl_level_keys("expert")) == ["REQUIRED_EMPTY_EN:level_expert"])
+    check("Localization parity example: a repeated level name is not distinct", not _pl_values_distinct({"level_a": "X", "level_b": "X"}, ["level_a", "level_b"]))
+
+
+## Property 9: Missing localization key falls back to the key.
+## For any generated string that is not a key in the active language's dictionary, the real `_tr()` of main.gd
+## (on an instance that is not in the tree) returns that same string. Validates: Requirements 7.5.
+## The key set is read from main.gd source with the Task 8.2 parser (_pl_parse_tables), not from `_tr()` itself.
+const P9_LANGUAGES: Array[String] = ["en", "sw"]
+const P9_PER_FAMILY: int = 60
+const P9_MIN_PER_LANGUAGE: int = 200
+const P9_ID_CHARS: String = "abcdefghijklmnopqrstuvwxyz_"
+const P9_DIGIT_CHARS: String = "abcdefghijklmnopqrstuvwxyz0123456789_"
+const P9_MIXED_CHARS: String = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-."
+const P9_FAMILIES: Array[String] = ["identifier", "identifier with digits", "mixed characters", "key plus suffix", "key with changed case", "key shortened"]
+const P9_LITERALS: Array[String] = [
+    "zz_missing_key", "nonexistent_key_42", "level_beginner_x", "LEVEL_BEGINNER", "choose_leve", "Hint", "level_beginners", "x",
+]
+## [key, English text, Kiswahili text] for keys that do exist: the result differs from the key.
+const P9_CONTRAST: Array = [
+    ["choose_level", "CHOOSE YOUR LEVEL", "CHAGUA KIWANGO CHAKO"],
+    ["level_beginner", "BEGINNER", "MWANZO"],
+    ["level_current", "Level: %s", "Kiwango: %s"],
+]
+## Missing key checked once directly in each language, outside the generated-candidate passes.
+const P9_DIRECT_MISSING_KEY: String = "p9_direct_missing_key_literal"
+
+
+func _p9_random_text(chars: String, min_length: int, max_length: int, gen: RandomNumberGenerator) -> String:
+    var text: String = ""
+    for i in range(gen.randi_range(min_length, max_length)):
+        text += chars[gen.randi_range(0, chars.length() - 1)]
+    return text
+
+
+func _p9_case_change(key: String, gen: RandomNumberGenerator) -> String:
+    var text: String = ""
+    for i in range(key.length()):
+        text += key[i].to_upper() if gen.randf() < 0.5 else key[i].to_lower()
+    return text
+
+
+## One candidate of the given family. `keys` is the sorted list of real keys.
+func _p9_candidate(family: int, keys: Array, gen: RandomNumberGenerator) -> String:
+    var key: String = keys[gen.randi_range(0, keys.size() - 1)]
+    match family:
+        0:
+            return _p9_random_text(P9_ID_CHARS, 1, 30, gen)
+        1:
+            return _p9_random_text(P9_DIGIT_CHARS, 2, 24, gen)
+        2:
+            return _p9_random_text(P9_MIXED_CHARS, 1, 40, gen)
+        3:
+            return key + _p9_random_text(P9_DIGIT_CHARS, 1, 6, gen)
+        4:
+            return _p9_case_change(key, gen)
+    return key.substr(0, maxi(1, key.length() - gen.randi_range(1, 3)))
+
+
+## Generated candidates that are not keys in either table. Returns {"candidates": Array[String], "excluded": int}.
+func _p9_generate(gen: RandomNumberGenerator, keys: Array, key_set: Dictionary) -> Dictionary:
+    var candidates: Array[String] = []
+    var seen: Dictionary = {}
+    var excluded: int = 0
+    for family in range(P9_FAMILIES.size()):
+        var made: int = 0
+        var attempts: int = 0
+        while made < P9_PER_FAMILY and attempts < P9_PER_FAMILY * 20:
+            attempts += 1
+            var text: String = _p9_candidate(family, keys, gen)
+            if key_set.has(text):
+                excluded += 1
+            elif not seen.has(text):
+                seen[text] = true
+                candidates.append(text)
+                made += 1
+    return {"candidates": candidates, "excluded": excluded}
+
+
+## Problems for candidates that are keys in `table` (the guard against a vacuous pass).
+func _p9_guard_problems(candidates: Array, table: Dictionary, code: String) -> Array[String]:
+    var problems: Array[String] = []
+    for candidate: String in candidates:
+        if table.has(candidate):
+            problems.append("candidate '%s' is a key in %s" % [candidate, code])
+    return problems
+
+
+## Calls the real _tr() twice per candidate with language `code`. Appends problems and returns the first results.
+func _p9_run_pass(instance: Control, code: String, candidates: Array, problems: Array[String], counts: Dictionary) -> Array:
+    instance.set("language", code)
+    var results: Array = []
+    for candidate: String in candidates:
+        var first: Variant = instance.call("_tr", candidate)
+        var second: Variant = instance.call("_tr", candidate)
+        results.append(first)
+        counts[code] = int(counts.get(code, 0)) + 1
+        if typeof(first) != TYPE_STRING or first != candidate:
+            problems.append("%s: _tr('%s') returned '%s'" % [code, candidate, str(first)])
+        elif second != first:
+            problems.append("%s: _tr('%s') changed between two calls" % [code, candidate])
+    return results
+
+
+func _p9_snapshot(instance: Control) -> String:
+    var values: Dictionary = {}
+    for property: Dictionary in instance.get_property_list():
+        if int(property["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE != 0:
+            values[property["name"]] = str(instance.get(property["name"]))
+    return var_to_str(values)
+
+
+func _p9_contrast_problems(instance: Control) -> Array[String]:
+    var problems: Array[String] = []
+    for index in range(P9_LANGUAGES.size()):
+        instance.set("language", P9_LANGUAGES[index])
+        for entry: Array in P9_CONTRAST:
+            var text: String = instance.call("_tr", entry[0])
+            if text != str(entry[index + 1]):
+                problems.append("%s: _tr('%s') returned '%s', expected '%s'" % [P9_LANGUAGES[index], entry[0], text, entry[index + 1]])
+            if text == entry[0]:
+                problems.append("%s: existing key '%s' fell back to the key" % [P9_LANGUAGES[index], entry[0]])
+    return problems
+
+
+func _p9_first(problems: Array[String]) -> String:
+    return str(problems.slice(0, 5)) + " (%d problems)" % problems.size()
+
+
+func test_property_9_missing_key_fallback() -> void:
+    var tables: Dictionary = _pl_parse_tables(FileAccess.get_file_as_string(PL_MAIN_PATH))
+    var en: Dictionary = tables["en"]
+    var sw: Dictionary = tables["sw"]
+    var key_set: Dictionary = {}
+    for key: String in en:
+        key_set[key] = true
+    for key: String in sw:
+        key_set[key] = true
+    var keys: Array = key_set.keys()
+    keys.sort()
+    check("Property 9: main.gd tables parse and hold at least %d keys" % [PL_EXISTING_COUNT + PL_REQUIRED_COUNT], (tables["errors"] as Array).is_empty() and keys.size() >= PL_EXISTING_COUNT + PL_REQUIRED_COUNT, "%s, %d keys" % [str(tables["errors"]), keys.size()])
+    var gen: RandomNumberGenerator = RandomNumberGenerator.new()
+    gen.seed = TEST_SEED + 9
+    var generated: Dictionary = _p9_generate(gen, keys, key_set)
+    var candidates: Array = (generated["candidates"] as Array).duplicate()
+    candidates.append_array(P9_LITERALS)
+    print("INFO property 9: %d generated candidates, %d generated strings excluded because they are keys, %d literal candidates" % [(generated["candidates"] as Array).size(), int(generated["excluded"]), P9_LITERALS.size()])
+    check("Property 9: at least %d generated candidates" % P9_MIN_PER_LANGUAGE, (generated["candidates"] as Array).size() >= P9_MIN_PER_LANGUAGE, str((generated["candidates"] as Array).size()))
+    check("Property 9: the literal candidate list has %d entries" % 8, P9_LITERALS.size() == 8, str(P9_LITERALS.size()))
+    # Guard: every candidate is verifiably not a key in either table.
+    var guard: Array[String] = _p9_guard_problems(candidates, en, "en")
+    guard.append_array(_p9_guard_problems(candidates, sw, "sw"))
+    check("Property 9: no candidate is a key in the en or sw table", guard.is_empty(), _p9_first(guard))
+    # Keys that exist only in the other language's table (none expected after the 8.2 parity check).
+    var only_other: Dictionary = {"en": [], "sw": []}
+    for key: String in sw:
+        if not en.has(key):
+            (only_other["en"] as Array).append(key)
+    for key: String in en:
+        if not sw.has(key):
+            (only_other["sw"] as Array).append(key)
+    print("INFO property 9: keys missing from en only: %d, missing from sw only: %d" % [(only_other["en"] as Array).size(), (only_other["sw"] as Array).size()])
+    # Run the real _tr().
+    var instance: Control = (load(PL_MAIN_PATH) as GDScript).new()
+    var problems: Array[String] = []
+    var counts: Dictionary = {}
+    instance.set("language", "en")
+    var state_before: String = _p9_snapshot(instance)
+    var first_en: Array = _p9_run_pass(instance, "en", candidates, problems, counts)
+    var state_after: String = _p9_snapshot(instance)
+    var first_sw: Array = _p9_run_pass(instance, "sw", candidates, problems, counts)
+    var second_en: Array = _p9_run_pass(instance, "en", candidates, problems, counts)
+    var language_after: String = str(instance.get("language"))
+    for code: String in P9_LANGUAGES:
+        for other: String in only_other[code]:
+            _p9_run_pass(instance, code, [other], problems, counts)
+    check("Property 9: en, then sw, then en again return each missing key unchanged", problems.is_empty(), _p9_first(problems))
+    for code: String in P9_LANGUAGES:
+        check("Property 9: at least %d missing-key comparisons in %s" % [P9_MIN_PER_LANGUAGE, code], int(counts.get(code, 0)) >= P9_MIN_PER_LANGUAGE, str(counts.get(code, 0)))
+    check("Property 9: results are identical in en, in sw and in en after switching", first_en == candidates and first_sw == candidates and second_en == candidates and first_en == second_en)
+    check("Property 9: _tr() leaves the instance variables unchanged", state_before == state_after)
+    check("Property 9: the instance language is still the last one set", language_after == "en")
+    var contrast: Array[String] = _p9_contrast_problems(instance)
+    check("Property 9: existing keys return their translation, not the key, in en and sw", contrast.is_empty(), _p9_first(contrast))
+    check("Property 9: the contrast list has %d entries" % 3, P9_CONTRAST.size() == 3, str(P9_CONTRAST.size()))
+    # Direct checks: one missing key, once with English active and once with Kiswahili active.
+    var direct_guard: Array[String] = _p9_guard_problems([P9_DIRECT_MISSING_KEY], en, "en")
+    direct_guard.append_array(_p9_guard_problems([P9_DIRECT_MISSING_KEY], sw, "sw"))
+    check("Property 9 direct: '%s' is not a key in the en or sw table" % P9_DIRECT_MISSING_KEY, direct_guard.is_empty() and not key_set.has(P9_DIRECT_MISSING_KEY), _p9_first(direct_guard))
+    instance.set("language", "en")
+    var direct_en: Variant = instance.call("_tr", P9_DIRECT_MISSING_KEY)
+    check("Property 9 direct en: missing key returns the key unchanged while language is en", typeof(direct_en) == TYPE_STRING and direct_en == P9_DIRECT_MISSING_KEY, "returned '%s'" % str(direct_en))
+    instance.set("language", "sw")
+    var direct_sw: Variant = instance.call("_tr", P9_DIRECT_MISSING_KEY)
+    check("Property 9 direct sw: missing key returns the key unchanged while language is sw", typeof(direct_sw) == TYPE_STRING and direct_sw == P9_DIRECT_MISSING_KEY, "returned '%s'" % str(direct_sw))
+    instance.free()
+
+
+## Task 6.10 (v2 revision, step 2): validator reporting fixes and the exact bank count.
+## Expected values are literals. Engine errors cannot be seen from inside the run, so the
+## runner's stderr must also be empty (checked by the person or script that runs the suite).
+## Validates: Requirements 2.20, 3.13, 3.15, 3.19 and design.md "Shape and structure errors are
+## reported independently (v2 fix)" and "validate_bank(bank, min_per_level, max_per_level)".
+func test_v2_validator_fixes() -> void:
+    var nine_terms: Array = [3, 6, 12, 24, 48, 96, 192, 384, 768]
+    var no_rule_float: Dictionary = _vc_with({"terms": [3, 6.0, 12, 24]})
+    no_rule_float.erase("rule")
+    var no_rule_short: Dictionary = _vc_with({"terms": [3, 6, 12]})
+    no_rule_short.erase("rule")
+    var no_rule_text: Dictionary = _vc_with({"terms": "3, 6, 12, 24"})
+    no_rule_text.erase("rule")
+    var no_rule_good: Dictionary = _vc_with({})
+    no_rule_good.erase("rule")
+
+    # Each entry: [name, puzzle, expected "CODE field" list, in the order returned].
+    var cases: Array = [
+        ["rule missing, float item: MISSING_KEY and MALFORMED_TERMS terms[1]", no_rule_float, ["MISSING_KEY rule", "MALFORMED_TERMS terms[1]"]],
+        ["rule missing, 3 terms: MISSING_KEY and MALFORMED_TERMS terms", no_rule_short, ["MISSING_KEY rule", "MALFORMED_TERMS terms"]],
+        ["rule missing, terms is a String: MISSING_KEY and MALFORMED_TERMS terms", no_rule_text, ["MISSING_KEY rule", "MALFORMED_TERMS terms"]],
+        ["rule missing, terms fine: MISSING_KEY only", no_rule_good, ["MISSING_KEY rule"]],
+        ["rule is a String, 3 terms: WRONG_TYPE and MALFORMED_TERMS terms", _vc_with({"terms": [3, 6, 12], "rule": "mul"}), ["WRONG_TYPE rule", "MALFORMED_TERMS terms"]],
+        ["rule is an Array, 3 terms: WRONG_TYPE and MALFORMED_TERMS terms", _vc_with({"terms": [3, 6, 12], "rule": []}), ["WRONG_TYPE rule", "MALFORMED_TERMS terms"]],
+        ["rule is null, item out of range: WRONG_TYPE and MALFORMED_TERMS terms[3]", _vc_with({"terms": [3, 6, 12, 2000000], "rule": null}), ["WRONG_TYPE rule", "MALFORMED_TERMS terms[3]"]],
+        ["rule is a number, terms fine: WRONG_TYPE only", _vc_with({"rule": 2}), ["WRONG_TYPE rule"]],
+        ["both malformed: float item and float n", _vc_with({"terms": [3, 6.0, 12, 24], "rule": {"id": "mul", "n": 2.0}}), ["MALFORMED_TERMS terms[1]", "NON_INTEGER_PARAM rule.n"]],
+        ["both malformed: 3 terms and unknown rule id", _vc_with({"terms": [3, 6, 12], "rule": {"id": "cubic", "n": 2}}), ["MALFORMED_TERMS terms", "UNKNOWN_RULE rule.id"]],
+        ["both malformed: terms is a String and n is missing", _vc_with({"terms": "3, 6, 12, 24", "rule": {"id": "mul"}}), ["MALFORMED_TERMS terms", "MISSING_PARAM rule.n"]],
+        ["both malformed: 9 terms and n is missing", _vc_with({"terms": nine_terms, "rule": {"id": "mul"}}), ["MALFORMED_TERMS terms", "MISSING_PARAM rule.n"]],
+        ["both malformed: every term error and every rule error, each once", _vc_with({"terms": [3, "6", null, 2000000], "rule": {"id": "mul", "n": 1, "z": 3}}), ["MALFORMED_TERMS terms[1]", "MALFORMED_TERMS terms[2]", "MALFORMED_TERMS terms[3]", "EXTRA_PARAM rule.z", "PARAM_OUT_OF_RANGE rule.n"]],
+        ["terms malformed only (rule fine): unchanged", _vc_with({"terms": [3, 6.0, 12, 24]}), ["MALFORMED_TERMS terms[1]"]],
+        ["rule malformed only (terms fine): unchanged", _vc_with({"rule": {"id": "mul", "n": 2.0}}), ["NON_INTEGER_PARAM rule.n"]],
+        ["valid puzzle: no errors", _vc_with({}), []],
+    ]
+    for entry in cases:
+        var puzzle: Dictionary = entry[1]
+        var snapshot: String = var_to_str(puzzle)
+        var actual: Array = _vc_signature(PuzzleBank.validate_puzzle(puzzle, "easy"))
+        var again: Array = _vc_signature(PuzzleBank.validate_puzzle(puzzle, "easy"))
+        var expected: Array = entry[2]
+        var detail: String = "expected %s, got %s" % [str(expected), str(actual)]
+        if var_to_str(puzzle) != snapshot:
+            detail += " (validate_puzzle changed the puzzle)"
+            actual.append("MUTATED")
+        check("v2 validator %s" % entry[0], actual == expected and again == actual, detail)
+
+    # The shared helpers keep their documented order (rule structure first, then terms).
+    var float_terms: Array = [3, 6.0, 12, 24]
+    var missing_n: Dictionary = {"id": "mul"}
+    var direct_follow: Array = _vc_signature(PuzzleBank.check_terms_follow_rule(float_terms, missing_n))
+    check("v2 validator check_terms_follow_rule keeps its order: rule structure first", direct_follow == ["MISSING_PARAM rule.n"], str(direct_follow))
+    var direct_next: Dictionary = PuzzleBank.compute_next_term(float_terms, missing_n)
+    check("v2 validator compute_next_term keeps its order: rule structure first", not direct_next["ok"] and _vc_signature(direct_next["errors"]) == ["MISSING_PARAM rule.n"], str(direct_next))
+
+    # Exact count per level. The default limits are both PUZZLES_PER_LEVEL (15).
+    var default_counts: Array = []
+    for level in PuzzleBank.LEVELS:
+        default_counts.append(PuzzleBank.count_puzzles(level))
+    check("v2 bank the shipped bank holds exactly 15 puzzles in each level", default_counts == [15, 15, 15, 15, 15] and PuzzleBank.PUZZLES_PER_LEVEL == 15, str(default_counts))
+    check("v2 bank validate_bank() on the shipped bank has no errors", PuzzleBank.validate_bank().is_empty(), str(_vc_bank_signature(PuzzleBank.validate_bank())))
+    var exact_bank: Dictionary = _vc_make_bank(15)
+    check("v2 bank 15 puzzles per level (at the limit): no errors", PuzzleBank.validate_bank(exact_bank).is_empty(), str(_vc_bank_signature(PuzzleBank.validate_bank(exact_bank))))
+    var below_bank: Dictionary = _vc_make_bank(14)
+    check("v2 bank 14 puzzles per level (below): TOO_FEW_PUZZLES in every level", _vc_bank_signature(PuzzleBank.validate_bank(below_bank)) == ["TOO_FEW_PUZZLES beginner[-1] bank", "TOO_FEW_PUZZLES easy[-1] bank", "TOO_FEW_PUZZLES intermediate[-1] bank", "TOO_FEW_PUZZLES advanced[-1] bank", "TOO_FEW_PUZZLES expert[-1] bank"], str(_vc_bank_signature(PuzzleBank.validate_bank(below_bank))))
+    var above_bank: Dictionary = _vc_make_bank(16)
+    check("v2 bank 16 puzzles per level (above): TOO_MANY_PUZZLES in every level", _vc_bank_signature(PuzzleBank.validate_bank(above_bank)) == ["TOO_MANY_PUZZLES beginner[-1] bank", "TOO_MANY_PUZZLES easy[-1] bank", "TOO_MANY_PUZZLES intermediate[-1] bank", "TOO_MANY_PUZZLES advanced[-1] bank", "TOO_MANY_PUZZLES expert[-1] bank"], str(_vc_bank_signature(PuzzleBank.validate_bank(above_bank))))
+    var one_over: Dictionary = _vc_make_bank(15)
+    one_over["easy"].append({"q": "5000, 5001, 5002, 5003, ?", "terms": [5000, 5001, 5002, 5003], "a": 5004, "o": [5004, 5005, 5006, 5007], "hint": "Add 1 each time.", "hint_sw": "Ongeza 1 kila mara.", "d": 5, "rule": {"id": "add", "n": 1}})
+    var one_over_errors: Array = PuzzleBank.validate_bank(one_over)
+    check("v2 bank one level with a 16th puzzle: only TOO_MANY_PUZZLES easy, level and message exact", _vc_bank_signature(one_over_errors) == ["TOO_MANY_PUZZLES easy[-1] bank"] and one_over_errors.size() == 1 and one_over_errors[0]["level"] == "easy" and int(one_over_errors[0]["index"]) == -1 and one_over_errors[0]["message"] == "Level 'easy' has 16 puzzles, allows 15.", str(one_over_errors))
+    var one_short: Dictionary = _vc_make_bank(15)
+    one_short["expert"].pop_back()
+    check("v2 bank one level with 14 puzzles: only TOO_FEW_PUZZLES expert", _vc_bank_signature(PuzzleBank.validate_bank(one_short)) == ["TOO_FEW_PUZZLES expert[-1] bank"], str(_vc_bank_signature(PuzzleBank.validate_bank(one_short))))
+
+    # Fixtures of other sizes through the public arguments (min_per_level, max_per_level).
+    var one_each: Dictionary = _vc_make_bank(1)
+    var two_each: Dictionary = _vc_make_bank(2)
+    var three_each: Dictionary = _vc_make_bank(3)
+    check("v2 bank fixture of 2 per level, limits (2, 2): no errors", PuzzleBank.validate_bank(two_each, 2, 2).is_empty(), str(_vc_bank_signature(PuzzleBank.validate_bank(two_each, 2, 2))))
+    check("v2 bank fixture of 3 per level, limits (2, 2): TOO_MANY_PUZZLES in every level", _vc_bank_signature(PuzzleBank.validate_bank(three_each, 2, 2)) == ["TOO_MANY_PUZZLES beginner[-1] bank", "TOO_MANY_PUZZLES easy[-1] bank", "TOO_MANY_PUZZLES intermediate[-1] bank", "TOO_MANY_PUZZLES advanced[-1] bank", "TOO_MANY_PUZZLES expert[-1] bank"], str(_vc_bank_signature(PuzzleBank.validate_bank(three_each, 2, 2))))
+    check("v2 bank fixture of 1 per level, limits (2, 2): TOO_FEW_PUZZLES in every level", _vc_bank_signature(PuzzleBank.validate_bank(one_each, 2, 2)) == ["TOO_FEW_PUZZLES beginner[-1] bank", "TOO_FEW_PUZZLES easy[-1] bank", "TOO_FEW_PUZZLES intermediate[-1] bank", "TOO_FEW_PUZZLES advanced[-1] bank", "TOO_FEW_PUZZLES expert[-1] bank"], str(_vc_bank_signature(PuzzleBank.validate_bank(one_each, 2, 2))))
+    check("v2 bank fixture of 2 per level, limits (1, 3): no errors", PuzzleBank.validate_bank(two_each, 1, 3).is_empty())
+    check("v2 bank fixture of 2 per level, limits (3, 5): TOO_FEW_PUZZLES in every level", _vc_bank_signature(PuzzleBank.validate_bank(two_each, 3, 5)) == ["TOO_FEW_PUZZLES beginner[-1] bank", "TOO_FEW_PUZZLES easy[-1] bank", "TOO_FEW_PUZZLES intermediate[-1] bank", "TOO_FEW_PUZZLES advanced[-1] bank", "TOO_FEW_PUZZLES expert[-1] bank"], str(_vc_bank_signature(PuzzleBank.validate_bank(two_each, 3, 5))))
+    check("v2 bank fixture of 2 per level, limits (0, 1): TOO_MANY_PUZZLES in every level", _vc_bank_signature(PuzzleBank.validate_bank(two_each, 0, 1)) == ["TOO_MANY_PUZZLES beginner[-1] bank", "TOO_MANY_PUZZLES easy[-1] bank", "TOO_MANY_PUZZLES intermediate[-1] bank", "TOO_MANY_PUZZLES advanced[-1] bank", "TOO_MANY_PUZZLES expert[-1] bank"], str(_vc_bank_signature(PuzzleBank.validate_bank(two_each, 0, 1))))
+    check("v2 bank existing call with only min_per_level (2) keeps a maximum of 15", PuzzleBank.validate_bank(two_each, 2).is_empty() and PuzzleBank.validate_bank(exact_bank, 1).is_empty())
+    check("v2 bank min_per_level alone does not lift the maximum: 16 per level with min 1 -> TOO_MANY_PUZZLES", _vc_bank_signature(PuzzleBank.validate_bank(above_bank, 1)) == ["TOO_MANY_PUZZLES beginner[-1] bank", "TOO_MANY_PUZZLES easy[-1] bank", "TOO_MANY_PUZZLES intermediate[-1] bank", "TOO_MANY_PUZZLES advanced[-1] bank", "TOO_MANY_PUZZLES expert[-1] bank"], str(_vc_bank_signature(PuzzleBank.validate_bank(above_bank, 1))))
+    check("v2 bank 16 per level with limits (1, 16): no errors", PuzzleBank.validate_bank(above_bank, 1, 16).is_empty())
+
+    # Read-only and repeatable.
+    var bank_snapshot: String = var_to_str(above_bank)
+    var first_run: String = var_to_str(PuzzleBank.validate_bank(above_bank))
+    var second_run: String = var_to_str(PuzzleBank.validate_bank(above_bank))
+    check("v2 bank validate_bank does not change the bank and repeats its result", var_to_str(above_bank) == bank_snapshot and first_run == second_run)
+
+
+## Task 6.10 (v2 revision, step 2): hint lint policy v2. Expected values are literals.
+## Validates: Requirements 3.15, 3.16, 13.1, 13.9, 13.10, 13.11, 13.12 and design.md "Hint lint policy v2".
+func test_v2_hint_lint_policy() -> void:
+    var minus: String = String.chr(8722)
+    var both_missing: Array = ["HINT_MISSING_PARAM hint", "HINT_MISSING_PARAM hint_sw"]
+
+    # (a) A parameter equal to the answer.
+    var div4: Dictionary = _v2l_puzzle({"id": "div", "n": 4}, [1024, 256, 64, 16], 4, "Divide by 4 each time.", "Gawanya kwa 4 kila mara.")
+    for level in ["", "beginner", "advanced"]:
+        _v2l_run("div n=4, a=4, parameter shown once: no warning", div4, level, [])
+    _v2l_run("div n=4, a=4, hint states the answer a second time -> HINT_CONTAINS_ANSWER", _v2l_with(div4, {"hint": "Divide by 4. You get 4.", "hint_sw": "Gawanya kwa 4. Unapata 4."}), "", ["HINT_CONTAINS_ANSWER hint", "HINT_CONTAINS_ANSWER hint_sw"])
+    _v2l_run("div n=4, a=4, the answer appears more often than the parameter -> HINT_CONTAINS_ANSWER hint only", _v2l_with(div4, {"hint": "Divide by 4 each time. The answer is 4."}), "", ["HINT_CONTAINS_ANSWER hint"])
+    _v2l_run("div n=4, a=4, the number written three times -> HINT_CONTAINS_ANSWER", _v2l_with(div4, {"hint": "4, 4, 4."}), "", ["HINT_CONTAINS_ANSWER hint"])
+    _v2l_run("div n=4, a=4, parameter hidden -> HINT_MISSING_PARAM only", _v2l_with(div4, {"hint": "Divide each time.", "hint_sw": "Gawanya kila mara."}), "", both_missing)
+    var div6: Dictionary = _v2l_puzzle({"id": "div", "n": 6}, [7776, 1296, 216, 36], 6, "Divide by 6 each time.", "Gawanya kwa 6 kila mara.")
+    _v2l_run("div n=6, a=6, parameter shown once: no warning", div6, "", [])
+    _v2l_run("div n=6, a=6, 'Divide by 6 to get 6.' -> HINT_CONTAINS_ANSWER hint", _v2l_with(div6, {"hint": "Divide by 6 to get 6."}), "", ["HINT_CONTAINS_ANSWER hint"])
+    var sub5: Dictionary = _v2l_puzzle({"id": "sub", "n": 5}, [25, 20, 15, 10], 5, "Subtract 5 each time.", "Punguza 5 kila mara.")
+    _v2l_run("sub n=5, a=5, parameter shown once: no warning", sub5, "", [])
+    _v2l_run("sub n=5, a=5, 25 is not the standalone number 5: no warning", _v2l_with(sub5, {"hint": "Subtract 5 each time, starting from 25."}), "", [])
+    _v2l_run("sub n=5, a=5, 'Subtract 5 to reach 5.' -> HINT_CONTAINS_ANSWER hint", _v2l_with(sub5, {"hint": "Subtract 5 to reach 5."}), "", ["HINT_CONTAINS_ANSWER hint"])
+    var alt44: Dictionary = _v2l_puzzle({"id": "alt_add", "x": 4, "y": 4}, [-16, -12, -8, -4, 0], 4, "Add 4, then 4.", "Ongeza 4, kisha 4.")
+    _v2l_run("alt_add x=4, y=4, a=4: two parameters equal the answer, two occurrences allowed", alt44, "", [])
+    _v2l_run("alt_add x=4, y=4, a=4: one occurrence is enough for both parameters", _v2l_with(alt44, {"hint": "Add 4 each time."}), "", [])
+    _v2l_run("alt_add x=4, y=4, a=4: three occurrences -> HINT_CONTAINS_ANSWER", _v2l_with(alt44, {"hint": "Add 4, then 4. The answer is 4."}), "", ["HINT_CONTAINS_ANSWER hint"])
+
+    # (b) Negative answers, ASCII and Unicode minus.
+    var sub15: Dictionary = _v2l_puzzle({"id": "sub", "n": 15}, [45, 30, 15, 0], -15, "Subtract 15 each time.", "Punguza 15 kila mara.")
+    _v2l_run("a=-15, 'Subtract 15 each time.' is not flagged", sub15, "", [])
+    _v2l_run("a=-15, the same at easy", sub15, "easy", [])
+    _v2l_run("a=-15, ASCII '-15' -> HINT_CONTAINS_ANSWER and HINT_MISSING_PARAM", _v2l_with(sub15, {"hint": "The next number is -15."}), "", ["HINT_CONTAINS_ANSWER hint", "HINT_MISSING_PARAM hint"])
+    _v2l_run("a=-15, Unicode minus U+2212 -> HINT_CONTAINS_ANSWER and HINT_MISSING_PARAM", _v2l_with(sub15, {"hint": "The next number is " + minus + "15."}), "", ["HINT_CONTAINS_ANSWER hint", "HINT_MISSING_PARAM hint"])
+    _v2l_run("a=-15, Unicode minus in hint_sw -> HINT_CONTAINS_ANSWER and HINT_MISSING_PARAM hint_sw", _v2l_with(sub15, {"hint_sw": "Namba inayofuata ni " + minus + "15."}), "", ["HINT_CONTAINS_ANSWER hint_sw", "HINT_MISSING_PARAM hint_sw"])
+    _v2l_run("a=-15, 'Subtract 15, from 0 to -15.' -> HINT_CONTAINS_ANSWER only", _v2l_with(sub15, {"hint": "Subtract 15, from 0 to -15."}), "", ["HINT_CONTAINS_ANSWER hint"])
+    _v2l_run("a=-15, 'Subtract 15, from 0 to U+2212 15.' -> HINT_CONTAINS_ANSWER only", _v2l_with(sub15, {"hint": "Subtract 15, from 0 to " + minus + "15."}), "", ["HINT_CONTAINS_ANSWER hint"])
+    _v2l_run("a=-15, a Unicode minus at the start of the hint is a sign", _v2l_with(sub15, {"hint": minus + "15 is next. Subtract 15."}), "", ["HINT_CONTAINS_ANSWER hint"])
+    _v2l_run("a=-15, a Unicode minus after a letter is not a sign: 15 is read as positive", _v2l_with(sub15, {"hint": "Use a" + minus + "15 pattern."}), "", [])
+    _v2l_run("a=-15, a Unicode minus after a digit is not a sign: 15 is read as positive", _v2l_with(sub15, {"hint": "Work out 20" + minus + "15 each time."}), "", [])
+    var add15: Dictionary = _v2l_puzzle({"id": "add", "n": 15}, [-45, -30, -15, 0], 15, "Add 15 each time.", "Ongeza 15 kila mara.")
+    _v2l_run("a=15, n=15, positive: parameter shown once is not flagged", add15, "", [])
+    _v2l_run("a=15, n=15, a negative -15 never matches the positive answer", _v2l_with(add15, {"hint": "Add 15. It is -15."}), "", [])
+    var add3: Dictionary = _v2l_puzzle({"id": "add", "n": 3}, [-2, 1, 4, 7], 10, "Add 3 each time.", "Ongeza 3 kila mara.")
+    _v2l_run("a=10, n=3, baseline: no warning", add3, "", [])
+    _v2l_run("a=10, n=3, 'Count 10-3 backwards.' -> HINT_CONTAINS_ANSWER only (the minus after a digit is no sign)", _v2l_with(add3, {"hint": "Count 10-3 backwards."}), "", ["HINT_CONTAINS_ANSWER hint"])
+
+    # (c) Family_Nudges at Advanced and Expert.
+    var mul4: Dictionary = _v2l_puzzle({"id": "mul", "n": 4}, [3, 12, 48, 192], 768, "Multiply by the same number each time.", "Zidisha kwa namba ileile kila mara.")
+    for level in ["advanced", "expert"]:
+        _v2l_run("mul nudge in English and Kiswahili passes without the parameter", mul4, level, [])
+    for level in ["", "beginner", "easy", "intermediate", "Advanced", "EXPERT", "expert ", "master"]:
+        _v2l_run("mul nudge still needs the parameter", mul4, level, both_missing)
+    check("v2 lint one-argument call keeps the v1 behavior (nudge without the parameter warns)", _vc_signature(PuzzleBank.lint_hints(mul4)) == both_missing, str(_vc_signature(PuzzleBank.lint_hints(mul4))))
+    _v2l_run("mul nudge with other case and spacing passes", _v2l_with(mul4, {"hint": "  MULTIPLY   by the same\tnumber each time!  ", "hint_sw": "ZIDISHA kwa namba ileile\nkila   mara"}), "advanced", [])
+    _v2l_run("mul nudge with other punctuation does not match", _v2l_with(mul4, {"hint": "Multiply by the same number, each time."}), "advanced", ["HINT_MISSING_PARAM hint"])
+    _v2l_run("mul parameters shown without a nudge pass at Advanced", _v2l_with(mul4, {"hint": "Multiply by 4 each time.", "hint_sw": "Zidisha kwa 4 kila mara."}), "advanced", [])
+    _v2l_run("irrelevant text at Advanced still warns", _v2l_with(mul4, {"hint": "Think carefully about the numbers.", "hint_sw": "Fikiria kwa makini."}), "advanced", both_missing)
+    _v2l_run("irrelevant text at Expert still warns", _v2l_with(mul4, {"hint": "Think carefully about the numbers.", "hint_sw": "Fikiria kwa makini."}), "expert", both_missing)
+    _v2l_run("a nudge of another rule does not pass", _v2l_with(mul4, {"hint": "Two numbers are added in turn.", "hint_sw": "Namba mbili huongezwa kwa zamu."}), "expert", both_missing)
+    _v2l_run("the nudge of the other language does not pass", _v2l_with(mul4, {"hint": "Zidisha kwa namba ileile kila mara.", "hint_sw": "Multiply by the same number each time."}), "advanced", both_missing)
+    _v2l_run("a nudge does not cancel HINT_CONTAINS_ANSWER", _v2l_with(mul4, {"hint": "Multiply by the same number each time. It is 768."}), "advanced", ["HINT_CONTAINS_ANSWER hint"])
+    _v2l_run("a nudge for a rule that has none at that level: add needs its parameter at Advanced", _v2l_puzzle({"id": "add", "n": 2}, [2, 4, 6, 8], 10, "Add the same number each time.", "Ongeza namba ileile kila mara."), "advanced", both_missing)
+    _v2l_run("a nudge for a rule that has none at that level: div needs its parameter at Expert", _v2l_puzzle({"id": "div", "n": 2}, [64, 32, 16, 8], 4, "Divide by the same number each time.", "Gawanya kwa namba ileile kila mara."), "expert", both_missing)
+
+    var family_cases: Array = [
+        ["mul_add", _v2l_puzzle({"id": "mul_add", "m": 2, "n": 3}, [1, 5, 13, 29, 61], 125, "Multiply, then add the same amount each time.", "Zidisha, kisha ongeza kiasi kilekile kila mara.")],
+        ["alt_add", _v2l_puzzle({"id": "alt_add", "x": 2, "y": 3}, [5, 7, 10, 12, 15], 17, "Two numbers are added in turn.", "Namba mbili huongezwa kwa zamu.")],
+        ["growing_add", _v2l_puzzle({"id": "growing_add", "first": 2, "delta": 3}, [1, 3, 8, 16], 27, "Look at how the gaps between the numbers grow.", "Angalia jinsi mapengo kati ya namba yanavyoongezeka.")],
+    ]
+    for entry in family_cases:
+        var family_puzzle: Dictionary = entry[1]
+        for level in ["advanced", "expert"]:
+            _v2l_run("%s nudge in English and Kiswahili passes without parameters" % entry[0], family_puzzle, level, [])
+        for level in ["", "beginner", "easy", "intermediate"]:
+            _v2l_run("%s nudge still needs its parameters" % entry[0], family_puzzle, level, _v2l_missing_two_params())
+        _v2l_run("%s irrelevant text at Advanced still warns" % entry[0], _v2l_with(family_puzzle, {"hint": "Look closely.", "hint_sw": "Tazama kwa makini."}), "advanced", _v2l_missing_two_params())
+    var mul_add_nudge_on_mul: Dictionary = _v2l_with(mul4, {"hint": "Multiply, then add the same amount each time.", "hint_sw": "Zidisha, kisha ongeza kiasi kilekile kila mara."})
+    _v2l_run("the mul_add nudge does not pass for a mul puzzle", mul_add_nudge_on_mul, "advanced", both_missing)
+
+    # Empty, whitespace-only and non-String hints: validation's job, no lint warning at any level.
+    var blank: Dictionary = _vc_with({"hint": "", "hint_sw": " \t\n "})
+    var wrong_type: Dictionary = _vc_with({"hint": 123, "hint_sw": null})
+    for level in ["", "beginner", "advanced", "expert"]:
+        _v2l_run("empty and whitespace-only hints give no warning", blank, level, [])
+        _v2l_run("non-String hints give no warning", wrong_type, level, [])
+    check("v2 lint empty and whitespace-only hints are BAD_HINT in validate_puzzle", _vc_signature(PuzzleBank.validate_puzzle(blank, "easy")) == ["BAD_HINT hint", "BAD_HINT hint_sw"] and _vc_signature(PuzzleBank.validate_puzzle(wrong_type, "easy")) == ["BAD_HINT hint", "BAD_HINT hint_sw"], str(_vc_signature(PuzzleBank.validate_puzzle(blank, "easy"))))
+
+    # The shipped bank, linted with each puzzle's own level, has zero warnings and zero errors.
+    var shipped_problem: String = ""
+    var shipped_count: int = 0
+    for level in PuzzleBank.LEVELS:
+        var pool: Array = PuzzleBank.BANK[level]
+        for index in range(pool.size()):
+            shipped_count += 1
+            var warnings: Array = PuzzleBank.lint_hints(pool[index], level)
+            if not warnings.is_empty() and shipped_problem.is_empty():
+                shipped_problem = "%s[%d]: %s" % [level, index, str(_vc_signature(warnings))]
+    check("v2 lint the shipped bank has zero warnings when linted with each puzzle's level (%d puzzles)" % shipped_count, shipped_problem.is_empty() and shipped_count == 75, shipped_problem)
+    check("v2 lint the shipped bank has zero validation errors", PuzzleBank.validate_bank().is_empty(), str(_vc_bank_signature(PuzzleBank.validate_bank())))
+
+
+## A puzzle with only the fields lint_hints reads, plus the terms.
+func _v2l_puzzle(rule: Dictionary, terms: Array, answer: int, hint: String, hint_sw: String) -> Dictionary:
+    return {"terms": terms, "a": answer, "rule": rule, "hint": hint, "hint_sw": hint_sw}
+
+
+## Copy of `puzzle` with the given keys replaced.
+func _v2l_with(puzzle: Dictionary, changes: Dictionary) -> Dictionary:
+    var copy: Dictionary = puzzle.duplicate(true)
+    for key in changes.keys():
+        copy[key] = changes[key]
+    return copy
+
+
+## Rules with two parameters (mul_add, alt_add, growing_add): each hint warns once per parameter.
+func _v2l_missing_two_params() -> Array:
+    return ["HINT_MISSING_PARAM hint", "HINT_MISSING_PARAM hint", "HINT_MISSING_PARAM hint_sw", "HINT_MISSING_PARAM hint_sw"]
+
+
+## Runs lint_hints(puzzle, level) twice and checks the exact warnings, that every code starts with
+## HINT_, that the puzzle is unchanged and that the two results are equal. An empty level is also
+## called with one argument.
+func _v2l_run(name: String, puzzle: Dictionary, level: String, expected: Array) -> void:
+    var snapshot: String = var_to_str(puzzle)
+    var warnings: Array = PuzzleBank.lint_hints(puzzle, level)
+    var again: Array = PuzzleBank.lint_hints(puzzle, level)
+    var actual: Array = _vc_signature(warnings)
+    var only_hint_codes: bool = true
+    for warning in warnings:
+        if not str(warning["code"]).begins_with("HINT_"):
+            only_hint_codes = false
+    var stable: bool = var_to_str(puzzle) == snapshot and var_to_str(warnings) == var_to_str(again)
+    if level.is_empty():
+        stable = stable and var_to_str(PuzzleBank.lint_hints(puzzle)) == var_to_str(warnings)
+    check("v2 lint %s (level '%s')" % [name, level], actual == expected and only_hint_codes and stable, "expected %s, got %s, only HINT_ codes %s, stable %s" % [str(expected), str(actual), str(only_hint_codes), str(stable)])
+
+
+## ---------------------------------------------------------------------------
+## Answer options v2 (task 6.12). The quality rules are in design.md, "Answer options (v2)".
+## Each helper returns problem codes as Strings so a fixture can name the exact failure.
+## ---------------------------------------------------------------------------
+
+const V2O_MIN_BANK_PERCENT: int = 15
+const V2O_MAX_BANK_PERCENT: int = 35
+const V2O_MIN_LEVEL_COUNT: int = 2
+const V2O_MAX_LEVEL_COUNT: int = 6
+
+
+func test_v2_option_quality() -> void:
+    var bank: Dictionary = PuzzleBank.get_bank()
+    var by_code: Dictionary = {}
+    var level_indices: Array = []
+    for level in PuzzleBank.LEVELS:
+        var indices: Array = []
+        var puzzles: Array = bank[level]
+        for i in range(puzzles.size()):
+            var puzzle: Dictionary = puzzles[i]
+            indices.append((puzzle["o"] as Array).find(puzzle["a"]))
+            for code in _v2o_problems(puzzle):
+                if not by_code.has(code):
+                    by_code[code] = []
+                by_code[code].append("%s[%d]" % [level, i])
+        level_indices.append(indices)
+    var rule_codes: Array = [
+        ["four distinct integers", "DISTINCT"],
+        ["the answer appears exactly once", "ANSWER_ONCE"],
+        ["sorted ascending", "SORTED"],
+        ["no displayed term is an option", "DISPLAYED_TERM"],
+        ["a distractor shares the last digit of a two-digit answer", "LAST_DIGIT"],
+        ["no distractor is farther than max(40, abs(a)) / 4 from the answer", "DISTANCE"],
+        ["no distractor is the next term of another rule that fits the terms", "OTHER_RULE_NEXT"],
+    ]
+    for entry in rule_codes:
+        var offenders: Array = by_code.get(entry[1], [])
+        check("v2 options shipped bank: %s" % entry[0], offenders.is_empty(), "failing puzzles: %s" % str(offenders))
+    var balance: Array = _v2o_balance_problems(level_indices)
+    check("v2 options shipped bank: answer index is balanced bank-wide and in every level", balance.is_empty(), "problems: %s" % str(balance))
+
+    # The puzzles the difficulty report named. Literal expectations.
+    var literal_cases: Array = [
+        ["beginner", 7, [3, 12, 13, 14], "the displayed term 15 is gone"],
+        ["easy", 1, [2, 3, 4, 5], "the displayed term 8 is gone"],
+        ["easy", 13, [598, 600, 607, 608], "the displayed term 616 is gone"],
+        ["expert", 10, [4677, 4683, 4685, 4687], "a distractor ends in 7, like the answer 4687"],
+    ]
+    for entry in literal_cases:
+        var shown: Dictionary = bank[entry[0]][entry[1]]
+        check("v2 options %s[%d]: %s" % [entry[0], entry[1], entry[3]], shown["o"] == entry[2], "got %s" % str(shown["o"]))
+
+    # Fixtures: each check fails on a bad example and passes on a good one.
+    var fixtures: Array = [
+        ["good puzzle passes every check", _v2o_fixture([2, 4, 6, 8], 10, [9, 10, 11, 20]), []],
+        ["a leaked displayed term is caught", _v2o_fixture([2, 4, 6, 8], 10, [6, 10, 11, 20]), ["DISPLAYED_TERM"]],
+        ["a last-digit giveaway is caught", _v2o_fixture([2, 4, 6, 8], 10, [9, 10, 11, 12]), ["LAST_DIGIT"]],
+        ["an extreme distractor is caught", _v2o_fixture([3, 6, 12, 24], 48, [36, 48, 58, 200]), ["DISTANCE"]],
+        ["unsorted options are caught", _v2o_fixture([2, 4, 6, 8], 10, [11, 10, 9, 20]), ["SORTED"]],
+        ["a repeated option is caught", _v2o_fixture([2, 4, 6, 8], 10, [10, 10, 11, 20]), ["DISTINCT", "ANSWER_ONCE"]],
+        ["an option that another fitting rule produces is caught", _v2o_fixture([2, 3, 5, 8], 13, [12, 13, 14, 23]), ["OTHER_RULE_NEXT"]],
+    ]
+    for entry in fixtures:
+        var actual: Array = _v2o_problems(entry[1])
+        check("v2 options fixture: %s" % entry[0], actual == entry[2], "expected %s, got %s" % [str(entry[2]), str(actual)])
+
+    var one_level: Array = [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2]
+    var spread: Array = [one_level, one_level, one_level, one_level, one_level]
+    check("v2 options fixture: a spread answer index passes the balance check", _v2o_balance_problems(spread).is_empty(), str(_v2o_balance_problems(spread)))
+    var stuck: Array = []
+    for level_number in range(5):
+        stuck.append([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+    var stuck_problems: Array = _v2o_balance_problems(stuck)
+    check("v2 options fixture: every answer at index 1 is caught bank-wide and per level", stuck_problems.size() == 24 and stuck_problems.slice(0, 4) == ["BANK_INDEX_0", "BANK_INDEX_1", "BANK_INDEX_2", "BANK_INDEX_3"] and stuck_problems[4] == "LEVEL_0_INDEX_0", str(stuck_problems))
+
+
+func _v2o_fixture(terms: Array, answer: int, options: Array) -> Dictionary:
+    return {"terms": terms, "a": answer, "o": options}
+
+
+## Returns the codes of every quality rule that `puzzle` breaks, in a fixed order.
+func _v2o_problems(puzzle: Dictionary) -> Array:
+    var terms: Array = puzzle["terms"]
+    var answer: int = puzzle["a"]
+    var options: Array = puzzle["o"]
+    var problems: Array = []
+    var all_ints: bool = options.size() == 4
+    for option in options:
+        if typeof(option) != TYPE_INT:
+            all_ints = false
+    var distinct: bool = true
+    for i in range(options.size()):
+        for j in range(i + 1, options.size()):
+            if options[i] == options[j]:
+                distinct = false
+    if not (all_ints and distinct):
+        problems.append("DISTINCT")
+    if not all_ints:
+        return problems
+    if options.count(answer) != 1:
+        problems.append("ANSWER_ONCE")
+    var sorted_copy: Array = options.duplicate()
+    sorted_copy.sort()
+    if sorted_copy != options:
+        problems.append("SORTED")
+    var distractors: Array = []
+    for option in options:
+        if option != answer:
+            distractors.append(option)
+    for option in options:
+        if terms.has(option):
+            problems.append("DISPLAYED_TERM")
+            break
+    if absi(answer) >= 10:
+        var shares_digit: bool = false
+        for option in distractors:
+            if absi(option) % 10 == absi(answer) % 10:
+                shares_digit = true
+        if not shares_digit:
+            problems.append("LAST_DIGIT")
+    for option in distractors:
+        if 4 * absi(option - answer) > maxi(40, absi(answer)):
+            problems.append("DISTANCE")
+            break
+    var other_next: Array = _v2o_next_terms_of_fitting_rules(terms)
+    for option in distractors:
+        if other_next.has(option):
+            problems.append("OTHER_RULE_NEXT")
+            break
+    return problems
+
+
+## Counts per answer index. `levels` is an Array of Arrays of answer indices, one per puzzle.
+func _v2o_balance_problems(levels: Array) -> Array:
+    var problems: Array = []
+    var total: int = 0
+    var bank_counts: Array = [0, 0, 0, 0]
+    var level_counts: Array = []
+    for indices in levels:
+        var counts: Array = [0, 0, 0, 0]
+        for index in indices:
+            if index >= 0 and index < 4:
+                counts[index] += 1
+                bank_counts[index] += 1
+        total += indices.size()
+        level_counts.append(counts)
+    for index in range(4):
+        var count: int = bank_counts[index]
+        if count * 100 < V2O_MIN_BANK_PERCENT * total or count * 100 > V2O_MAX_BANK_PERCENT * total:
+            problems.append("BANK_INDEX_%d" % index)
+    for level_number in range(level_counts.size()):
+        for index in range(4):
+            var count: int = level_counts[level_number][index]
+            if count < V2O_MIN_LEVEL_COUNT or count > V2O_MAX_LEVEL_COUNT:
+                problems.append("LEVEL_%d_INDEX_%d" % [level_number, index])
+    return problems
+
+
+## Every value that some rule id, over its allowed parameter range, gives as the next term when the
+## rule fits all displayed terms. Two-parameter rules take the second parameter from a displayed
+## term. The first step is only a pre-filter: check_terms_follow_rule judges every term.
+func _v2o_next_terms_of_fitting_rules(terms: Array) -> Array:
+    var first: int = terms[0]
+    var second: int = terms[1]
+    var third: int = terms[2]
+    var candidates: Array = [{"id": "square"}, {"id": "cube"}, {"id": "fibonacci"}]
+    for n in range(1, PuzzleBank.MAX_PARAM + 1):
+        if first + n == second:
+            candidates.append({"id": "add", "n": n})
+            candidates.append({"id": "alt_add", "x": n, "y": third - second})
+            candidates.append({"id": "growing_add", "first": n, "delta": (third - second) - n})
+        if first - n == second:
+            candidates.append({"id": "sub", "n": n})
+        if n >= 2 and first * n == second:
+            candidates.append({"id": "mul", "n": n})
+        if n >= 2 and first % n == 0 and first / n == second:
+            candidates.append({"id": "div", "n": n})
+        if n >= 2 and second - first * n >= 1:
+            candidates.append({"id": "mul_add", "m": n, "n": second - first * n})
+    var values: Array = []
+    for rule in candidates:
+        if not PuzzleBank.check_terms_follow_rule(terms, rule).is_empty():
+            continue
+        var step_result: Dictionary = PuzzleBank.compute_next_term(terms, rule)
+        if step_result["ok"] and not values.has(int(step_result["value"])):
+            values.append(int(step_result["value"]))
+    return values
 
 
 func _run_release_checks() -> void:
@@ -4742,3 +5779,187 @@ func _run_release_checks() -> void:
         return
     # Task 6.8 replaces this placeholder with the review-record checks.
     check("release checks", false, "release checks not implemented yet (task 6.8)")
+
+
+## ---------------------------------------------------------------------------
+## Calibration mode (task 6.5, v2 revision). Run: godot --path . --headless --script res://tests/run_tests.gd -- --calibrate
+## Runs only the calibration checks and prints a per-level report. It is not part of a normal run.
+## Bank checks read the stored puzzle data. The round check calls the real
+## RoundBuilder.build_round and reads the returned order without sorting it.
+## ---------------------------------------------------------------------------
+const CAL_ROUND_SEEDS: int = 200
+const CAL_SEED_BASE: int = 6500000
+const CAL_MIN_DISTINCT_D: int = 3
+const CAL_MAX_SHARE_PERCENT: int = 60
+const CAL_MIN_RULE_IDS: int = 2
+const CAL_MULTI_RULE_LEVELS: Array[String] = ["intermediate", "advanced", "expert"]
+
+
+## Returns the per-level numbers used by the bank checks and the report.
+func _cal_level_stats(puzzles: Array) -> Dictionary:
+    var d_counts: Dictionary = {}
+    var rule_counts: Dictionary = {}
+    var sum: int = 0
+    var low: int = 1000000
+    var high: int = 0
+    var bad_entries: int = 0
+    for puzzle in puzzles:
+        if not puzzle is Dictionary or typeof(puzzle.get("d")) != TYPE_INT or not puzzle.get("rule") is Dictionary:
+            bad_entries += 1
+            continue
+        var d: int = puzzle["d"]
+        var rule_id: String = str((puzzle["rule"] as Dictionary).get("id", ""))
+        d_counts[d] = int(d_counts.get(d, 0)) + 1
+        rule_counts[rule_id] = int(rule_counts.get(rule_id, 0)) + 1
+        low = mini(low, d)
+        high = maxi(high, d)
+        sum += d
+    var valid_count: int = puzzles.size() - bad_entries
+    if valid_count == 0:
+        low = 0
+    var top_d: int = 0
+    var top_count: int = 0
+    for d in d_counts:
+        if int(d_counts[d]) > top_count:
+            top_count = int(d_counts[d])
+            top_d = int(d)
+    return {
+        "count": puzzles.size(),
+        "bad_entries": bad_entries,
+        "min": low,
+        "max": high,
+        "sum": sum,
+        "valid_count": valid_count,
+        "mean": float(sum) / float(valid_count) if valid_count > 0 else 0.0,
+        "d_counts": d_counts,
+        "distinct": d_counts.size(),
+        "top_d": top_d,
+        "top_count": top_count,
+        "rule_counts": rule_counts,
+    }
+
+
+func _cal_sorted_counts_text(counts: Dictionary, numeric: bool) -> String:
+    var keys: Array = counts.keys()
+    keys.sort()
+    var parts: Array[String] = []
+    for key in keys:
+        parts.append("%s%s%d" % [str(key), ":" if numeric else " ", int(counts[key])])
+    return ", ".join(parts)
+
+
+func _cal_print_report(all_stats: Dictionary) -> void:
+    print("--- Per-level calibration report ---")
+    for level in PuzzleBank.LEVELS:
+        var stats: Dictionary = all_stats[level]
+        var share: float = 100.0 * float(stats["top_count"]) / float(maxi(1, int(stats["count"])))
+        print("REPORT %s: count=%d min=%d max=%d mean=%.3f distinct_d=%d largest_single_d_share=%.1f%% (d=%d x%d)" % [
+            level, stats["count"], stats["min"], stats["max"], stats["mean"], stats["distinct"],
+            share, stats["top_d"], stats["top_count"],
+        ])
+        print("REPORT %s: d counts {%s}; rule ids {%s}" % [
+            level,
+            _cal_sorted_counts_text(stats["d_counts"], true),
+            _cal_sorted_counts_text(stats["rule_counts"], false),
+        ])
+
+
+## Prerequisites (steps 1 and 2): the bank is valid and every stored d equals rubric_rating.
+## Returns true when both hold. Calibrating invalid data is not meaningful.
+func _cal_preconditions(bank: Dictionary) -> bool:
+    var errors: Array[Dictionary] = PuzzleBank.validate_bank(bank, PuzzleBank.PUZZLES_PER_LEVEL)
+    check("Calibration precondition: validate_bank returns no errors (%d per level)" % PuzzleBank.PUZZLES_PER_LEVEL, errors.is_empty(), "%d error(s)" % errors.size())
+    print_issues(errors)
+    var mismatches: Array[String] = []
+    var total_puzzles: int = 0
+    for level in PuzzleBank.LEVELS:
+        var puzzles: Array = bank.get(level, [])
+        for index in range(puzzles.size()):
+            total_puzzles += 1
+            if not puzzles[index] is Dictionary:
+                mismatches.append("%s[%d] is not a Dictionary" % [level, index])
+                continue
+            var puzzle: Dictionary = puzzles[index]
+            var rating: int = PuzzleBank.rubric_rating(puzzle.get("terms", []), puzzle.get("rule", {}))
+            if rating != puzzle.get("d"):
+                mismatches.append("%s[%d] d=%s rubric_rating=%d" % [level, index, str(puzzle.get("d")), rating])
+    check("Calibration precondition: stored d equals rubric_rating for every puzzle (%d puzzles)" % total_puzzles, mismatches.is_empty(), "; ".join(mismatches))
+    return errors.is_empty() and mismatches.is_empty()
+
+
+func _cal_bank_checks(bank: Dictionary) -> void:
+    var all_stats: Dictionary = {}
+    for level in PuzzleBank.LEVELS:
+        all_stats[level] = _cal_level_stats(bank.get(level, []))
+    _cal_print_report(all_stats)
+    print("--- Bank checks ---")
+    for level in PuzzleBank.LEVELS:
+        var stats: Dictionary = all_stats[level]
+        var band: Array = PuzzleBank.RATING_BANDS[level]
+        var outside: Array[String] = []
+        var puzzles: Array = bank.get(level, [])
+        for index in range(puzzles.size()):
+            var d: Variant = puzzles[index].get("d") if puzzles[index] is Dictionary else null
+            if typeof(d) != TYPE_INT or d < 1 or d > 20 or d < band[0] or d > band[1]:
+                outside.append("%s[%d] d=%s" % [level, index, str(d)])
+        check("Bank %s: every d is 1 to 20 and inside the band %d to %d" % [level, band[0], band[1]], outside.is_empty(), "; ".join(outside))
+        check("Bank %s: at least %d distinct d values" % [level, CAL_MIN_DISTINCT_D], int(stats["distinct"]) >= CAL_MIN_DISTINCT_D, "%d distinct" % stats["distinct"])
+        var within_share: bool = int(stats["count"]) > 0 and int(stats["top_count"]) * 100 <= CAL_MAX_SHARE_PERCENT * int(stats["count"])
+        check("Bank %s: no single d covers more than %d percent" % [level, CAL_MAX_SHARE_PERCENT], within_share, "d=%d covers %d of %d" % [stats["top_d"], stats["top_count"], stats["count"]])
+    for index in range(1, PuzzleBank.LEVELS.size()):
+        var lower: String = PuzzleBank.LEVELS[index - 1]
+        var upper: String = PuzzleBank.LEVELS[index]
+        var lower_mean: float = all_stats[lower]["mean"]
+        var upper_mean: float = all_stats[upper]["mean"]
+        check("Bank mean d rises strictly from %s to %s" % [lower, upper], upper_mean > lower_mean, "%.3f then %.3f" % [lower_mean, upper_mean])
+    for level in CAL_MULTI_RULE_LEVELS:
+        var rule_total: int = (all_stats[level]["rule_counts"] as Dictionary).size()
+        check("Bank %s: at least %d rule ids used" % [level, CAL_MIN_RULE_IDS], rule_total >= CAL_MIN_RULE_IDS, "%d rule id(s)" % rule_total)
+
+
+## Returns "" when `round_puzzles` has `count` puzzles, none repeated, with d never decreasing in the
+## order given. Does not sort, copy or reorder the round.
+func _cal_round_problem(round_puzzles: Array, count: int) -> String:
+    if round_puzzles.size() != count:
+        return "round has %d puzzles, expected %d" % [round_puzzles.size(), count]
+    var seen: Dictionary = {}
+    for entry in round_puzzles:
+        if not entry is Dictionary:
+            return "round entry is not a Dictionary"
+        var key: String = var_to_str(entry.get("terms"))
+        if seen.has(key):
+            return "puzzle repeated: terms %s" % key
+        seen[key] = true
+    return _non_decreasing_d_error(round_puzzles)
+
+
+func _cal_round_checks() -> void:
+    print("--- Round check (real RoundBuilder.build_round, output read in the order returned) ---")
+    var total: int = _total_questions()
+    if total < 1:
+        check("Round check reads TOTAL_QUESTIONS from main.gd", false, "constant not found")
+        return
+    for level_index in range(PuzzleBank.LEVELS.size()):
+        var level: String = PuzzleBank.LEVELS[level_index]
+        var problem: String = ""
+        for i in range(CAL_ROUND_SEEDS):
+            var seed_value: int = CAL_SEED_BASE + level_index * 1000 + i
+            var round_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+            round_rng.seed = seed_value
+            var round_puzzles: Array = RoundBuilder.build_round(level, total, round_rng)
+            var round_problem: String = _cal_round_problem(round_puzzles, total)
+            if not round_problem.is_empty():
+                problem = "RoundBuilder fault (not a bank fault), seed %d: %s" % [seed_value, round_problem]
+                break
+        check("Round %s: %d seeded rounds of %d, d non-decreasing, no repeats" % [level, CAL_ROUND_SEEDS, total], problem.is_empty(), problem)
+
+
+func _run_calibration() -> void:
+    print("=== AfriMind difficulty calibration (task 6.5, v2 revision) ===")
+    print("Mode: --calibrate. Only the calibration checks run. The normal test suite is not run.")
+    var bank: Dictionary = PuzzleBank.get_bank()
+    if _cal_preconditions(bank):
+        _cal_bank_checks(bank)
+    else:
+        print("Calibration not run: the bank is invalid or a stored d differs from rubric_rating.")
+    _cal_round_checks()
