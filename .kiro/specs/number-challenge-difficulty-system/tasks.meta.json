@@ -745,6 +745,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416305333
+      },
+      {
+        "executionId": "b6ff7323-570e-43c1-9c62-ce8cab0191ac",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798371554394
+      },
+      {
+        "executionId": "b6ff7323-570e-43c1-9c62-ce8cab0191ac",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798372041282
       }
     ],
     "10.2 Use `RoundBuilder.is_correct`, `score_after`, `hint_for` and `result_message_key` in the answer, language and results code": [
@@ -752,6 +762,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416305561
+      },
+      {
+        "executionId": "9f85961a-5419-4d27-b141-d87018a6a212",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798372323020
+      },
+      {
+        "executionId": "9f85961a-5419-4d27-b141-d87018a6a212",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798372736009
       }
     ],
     "10.3 Add `level_label` to the game screen, show the level name during a Round and on results, and refresh it on language change": [
@@ -759,6 +779,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416305784
+      },
+      {
+        "executionId": "256d97b8-747c-4533-a7de-c4a137d9373f",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798373010632
+      },
+      {
+        "executionId": "256d97b8-747c-4533-a7de-c4a137d9373f",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798373543162
       }
     ],
     "10.4 Make Play Again call `_start_round(selected_level)` and add the `change_level_button` (58 px, results view only)": [
@@ -766,6 +796,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416306013
+      },
+      {
+        "executionId": "4ea519c2-b0ef-470f-9e70-45b8c18f34c0",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798374051206
+      },
+      {
+        "executionId": "4ea519c2-b0ef-470f-9e70-45b8c18f34c0",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798374445425
       }
     ],
     "11.1 Add a script-level `instruction_label` variable, assign it in `_build_interface()`, and use it in `_update_language_text()` and `_update_instruction()` instead of the node path": [
@@ -1127,6 +1167,13 @@
         "executionId": "34d671f4-c9bd-454f-99d7-0f67f71d7c67",
         "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
         "timestamp": 1798370993514
+      }
+    ],
+    "10. Wire rounds into gameplay": [
+      {
+        "executionId": "4ea519c2-b0ef-470f-9e70-45b8c18f34c0",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798374448425
       }
     ]
   }

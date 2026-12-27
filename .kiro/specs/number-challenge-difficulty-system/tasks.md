@@ -228,17 +228,17 @@ Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rub
   - [x] 9.3 Refresh level-screen text from `_toggle_language()` and `_refresh_home_text()`
     - _Requirements: 7.2_
 
-- [ ] 10. Wire rounds into gameplay
+- [x] 10. Wire rounds into gameplay
   - Blocked until task 7 (gate 2) has passed. Do not start any sub-task while gate 2 is open.
-  - [ ] 10.1 Replace `puzzles` with `round_puzzles`, add `selected_level` and `rng`, and create `_start_round(level)` using `RoundBuilder.build_round` and `new_round_state`
+  - [x] 10.1 Replace `puzzles` with `round_puzzles`, add `selected_level` and `rng`, and create `_start_round(level)` using `RoundBuilder.build_round` and `new_round_state`
     - Show `round_unavailable` and stay on the level screen when the round is empty.
     - _Requirements: 1.3, 2.2, 4.3, 5.6, 6.6_
-  - [ ] 10.2 Use `RoundBuilder.is_correct`, `score_after`, `hint_for` and `result_message_key` in the answer, language and results code
+  - [x] 10.2 Use `RoundBuilder.is_correct`, `score_after`, `hint_for` and `result_message_key` in the answer, language and results code
     - Keep feedback text, colors, locking and Next behavior unchanged.
     - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.5, 5.7, 6.7_
-  - [ ] 10.3 Add `level_label` to the game screen, show the level name during a Round and on results, and refresh it on language change
+  - [x] 10.3 Add `level_label` to the game screen, show the level name during a Round and on results, and refresh it on language change
     - _Requirements: 6.1, 6.2, 7.3_
-  - [ ] 10.4 Make Play Again call `_start_round(selected_level)` and add the `change_level_button` (58 px, results view only)
+  - [x] 10.4 Make Play Again call `_start_round(selected_level)` and add the `change_level_button` (58 px, results view only)
     - _Requirements: 6.3, 6.4, 6.5_
 
 - [ ] 11. Fix the instruction label (only if task 3 confirms the fault)

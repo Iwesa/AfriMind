@@ -1,6 +1,7 @@
 extends Control
 
 const PuzzleBank = preload("res://scripts/puzzle_bank.gd")
+const RoundBuilder = preload("res://scripts/round_builder.gd")
 const TOTAL_QUESTIONS := 10
 const LEVEL_BUTTON_MIN_HEIGHT := 58
 
@@ -9,30 +10,24 @@ var question_index := 0
 var score := 0
 var answered := false
 var last_answer_correct := false
+var selected_level := ""
+var round_puzzles: Array = []
+var rng := RandomNumberGenerator.new()
+var level_unavailable_shown := false
 
-var puzzles := [
-    {"q": "2, 4, 6, 8, ?", "a": 10, "o": [9, 10, 12, 14], "hint": "Add 2 each time.", "hint_sw": "Ongeza 2 kila mara."},
-    {"q": "3, 6, 12, 24, ?", "a": 48, "o": [36, 42, 48, 54], "hint": "Double the previous number.", "hint_sw": "Zidisha namba iliyotangulia mara mbili."},
-    {"q": "5, 10, 15, 20, ?", "a": 25, "o": [22, 25, 30, 35], "hint": "Add 5 each time.", "hint_sw": "Ongeza 5 kila mara."},
-    {"q": "1, 1, 2, 3, 5, ?", "a": 8, "o": [6, 7, 8, 9], "hint": "Add the previous two numbers.", "hint_sw": "Jumlisha namba mbili zilizotangulia."},
-    {"q": "100, 90, 80, 70, ?", "a": 60, "o": [50, 55, 60, 65], "hint": "Subtract 10 each time.", "hint_sw": "Punguza 10 kila mara."},
-    {"q": "2, 5, 8, 11, ?", "a": 14, "o": [12, 13, 14, 15], "hint": "Add 3 each time.", "hint_sw": "Ongeza 3 kila mara."},
-    {"q": "1, 4, 9, 16, ?", "a": 25, "o": [20, 24, 25, 36], "hint": "These are square numbers.", "hint_sw": "Hizi ni namba za mraba."},
-    {"q": "64, 32, 16, 8, ?", "a": 4, "o": [2, 4, 6, 8], "hint": "Divide by 2 each time.", "hint_sw": "Gawanya kwa 2 kila mara."},
-    {"q": "7, 14, 21, 28, ?", "a": 35, "o": [32, 35, 36, 42], "hint": "Add 7 each time.", "hint_sw": "Ongeza 7 kila mara."},
-    {"q": "2, 3, 5, 8, 12, ?", "a": 17, "o": [15, 16, 17, 18], "hint": "The added amount increases by 1.", "hint_sw": "Kiasi kinachoongezwa huongezeka kwa 1."}
-]
 
 var root_box: VBoxContainer
 var language_button: Button
 var title_label: Label
 var subtitle_label: Label
+var level_label: Label
 var progress_label: Label
 var question_label: Label
 var hint_label: Label
 var feedback_label: Label
 var answer_buttons: Array[Button] = []
 var next_button: Button
+var change_level_button: Button
 var score_label: Label
 var home_panel: Control
 var home_title_label: Label
@@ -50,8 +45,10 @@ var level_home_button: Button
 var level_language_button: Button
 var level_buttons: Array[Button] = []
 var level_description_labels: Array[Label] = []
+var level_message_label: Label
 
 func _ready() -> void:
+    rng.randomize()
     _build_interface()
     _build_home_screen()
     _build_level_screen()
@@ -184,6 +181,13 @@ func _build_interface() -> void:
     subtitle_label.add_theme_color_override("font_color", Color("#B8C4D9"))
     root_box.add_child(subtitle_label)
 
+    level_label = Label.new()
+    level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    level_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    level_label.add_theme_font_size_override("font_size", 14)
+    level_label.add_theme_color_override("font_color", Color("#F8C547"))
+    root_box.add_child(level_label)
+
     var spacer := Control.new()
     spacer.custom_minimum_size.y = 18
     root_box.add_child(spacer)
@@ -277,6 +281,17 @@ func _build_interface() -> void:
     next_button.pressed.connect(_on_next_pressed)
     card_box.add_child(next_button)
 
+    change_level_button = Button.new()
+    change_level_button.custom_minimum_size.y = 58
+    change_level_button.visible = false
+    change_level_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    change_level_button.add_theme_font_size_override("font_size", 16)
+    change_level_button.add_theme_color_override("font_color", Color.WHITE)
+    change_level_button.add_theme_stylebox_override("normal", _button_style("#263B5D"))
+    change_level_button.add_theme_stylebox_override("hover", _button_style("#35527B"))
+    change_level_button.pressed.connect(_on_change_level_pressed)
+    card_box.add_child(change_level_button)
+
     var bottom_spacer := Control.new()
     bottom_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
     root_box.add_child(bottom_spacer)
@@ -297,25 +312,26 @@ func _button_style(hex_color: String) -> StyleBoxFlat:
     s.content_margin_bottom = 10
     return s
 
-func _get_hint(puzzle: Dictionary) -> String:
-    return puzzle["hint"] if language == "en" else puzzle["hint_sw"]
-
 func _update_language_text() -> void:
     subtitle_label.text = _tr("subtitle")
+    level_label.text = _tr("level_" + selected_level) if selected_level != "" else ""
     language_button.text = _tr("language")
     home_button.text = "NYUMBANI" if language == "sw" else "HOME"
     score_label.text = _tr("score") % [score, TOTAL_QUESTIONS]
     var instruction = get_node_or_null("MarginContainer/VBoxContainer/PanelContainer/CardVBox/InstructionLabel")
     if instruction:
         instruction.text = _tr("instruction")
-    if question_index < TOTAL_QUESTIONS:
+    if round_puzzles.is_empty():
+        progress_label.text = ""
+    elif question_index < TOTAL_QUESTIONS:
         progress_label.text = _tr("question") % [question_index + 1, TOTAL_QUESTIONS]
-        hint_label.text = _tr("hint") + ": " + _get_hint(puzzles[question_index])
+        hint_label.text = _tr("hint") + ": " + RoundBuilder.hint_for(round_puzzles[question_index], language)
     else:
         progress_label.text = _tr("complete")
     next_button.text = _tr("next") if question_index < TOTAL_QUESTIONS - 1 else _tr("finish")
-    if answered and question_index < TOTAL_QUESTIONS:
-        var p = puzzles[question_index]
+    change_level_button.text = _tr("change_level")
+    if answered and question_index < TOTAL_QUESTIONS and not round_puzzles.is_empty():
+        var p = round_puzzles[question_index]
         if last_answer_correct:
             feedback_label.text = _tr("correct")
             feedback_label.add_theme_color_override("font_color", Color("#72E0A2"))
@@ -325,15 +341,16 @@ func _update_language_text() -> void:
 
 func _show_question() -> void:
     answered = false
+    change_level_button.visible = false
     for b in answer_buttons:
         b.visible = true
     if question_index >= TOTAL_QUESTIONS:
         _show_results()
         return
-    var p = puzzles[question_index]
+    var p = round_puzzles[question_index]
     progress_label.text = _tr("question") % [question_index + 1, TOTAL_QUESTIONS]
     question_label.text = p["q"]
-    hint_label.text = _tr("hint") + ": " + _get_hint(p)
+    hint_label.text = _tr("hint") + ": " + RoundBuilder.hint_for(p, language)
     feedback_label.text = ""
     next_button.text = _tr("next") if question_index < TOTAL_QUESTIONS - 1 else _tr("finish")
     next_button.disabled = true
@@ -353,12 +370,12 @@ func _on_answer_pressed(option_index: int) -> void:
     if answered:
         return
     answered = true
-    var p = puzzles[question_index]
+    var p = round_puzzles[question_index]
     var chosen = int(p["o"][option_index])
-    var is_correct = chosen == int(p["a"])
+    var is_correct: bool = RoundBuilder.is_correct(p, chosen)
     last_answer_correct = is_correct
+    score = RoundBuilder.score_after(score, p, chosen)
     if is_correct:
-        score += 1
         feedback_label.text = _tr("correct")
         feedback_label.add_theme_color_override("font_color", Color("#72E0A2"))
     else:
@@ -375,12 +392,14 @@ func _on_answer_pressed(option_index: int) -> void:
 
 func _on_next_pressed() -> void:
     if question_index >= TOTAL_QUESTIONS:
-        question_index = 0
-        score = 0
-    else:
-        question_index += 1
+        _start_round(selected_level)
+        return
+    question_index += 1
     _restore_button_styles()
     _show_question()
+
+func _on_change_level_pressed() -> void:
+    _show_level_screen()
 
 func _restore_button_styles() -> void:
     for b in answer_buttons:
@@ -390,18 +409,22 @@ func _restore_button_styles() -> void:
 func _show_results() -> void:
     progress_label.text = _tr("complete")
     question_label.text = _tr("score") % [score, TOTAL_QUESTIONS]
-    hint_label.text = _tr("excellent") if score >= 8 else (_tr("good") if score >= 5 else _tr("try_again"))
+    hint_label.text = _tr(RoundBuilder.result_message_key(score))
     feedback_label.text = ""
     for b in answer_buttons:
         b.visible = false
     next_button.text = _tr("play_again")
     next_button.disabled = false
+    change_level_button.text = _tr("change_level")
+    change_level_button.visible = true
     score_label.text = "AFRIMIND"
 
 func _toggle_language() -> void:
     language = "sw" if language == "en" else "en"
     _update_language_text()
     _refresh_home_text()
+    if round_puzzles.is_empty():
+        return
     if question_index < TOTAL_QUESTIONS and not answered:
         _show_question()
     elif question_index >= TOTAL_QUESTIONS:
@@ -506,6 +529,8 @@ func _refresh_level_text() -> void:
     level_title_label.text = _tr("choose_level")
     level_home_button.text = _tr("back_home")
     level_language_button.text = _tr("language")
+    level_message_label.visible = level_unavailable_shown
+    level_message_label.text = _tr("round_unavailable") if level_unavailable_shown else ""
     for index in range(level_buttons.size()):
         var level: String = PuzzleBank.LEVELS[index]
         level_buttons[index].text = _tr("level_" + level)
@@ -585,6 +610,14 @@ func _build_level_screen() -> void:
     level_title_label.add_theme_color_override("font_color", Color("#F8C547"))
     content.add_child(level_title_label)
 
+    level_message_label = Label.new()
+    level_message_label.visible = false
+    level_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    level_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    level_message_label.add_theme_font_size_override("font_size", 16)
+    level_message_label.add_theme_color_override("font_color", Color("#F8C547"))
+    content.add_child(level_message_label)
+
     var scroll := ScrollContainer.new()
     scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
     scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -627,24 +660,34 @@ func _show_level_screen() -> void:
         home_panel.visible = false
     if root_box != null:
         root_box.visible = false
+    level_unavailable_shown = false
     _refresh_level_text()
     level_panel.visible = true
 
 func _on_play_pressed() -> void:
     _show_level_screen()
 
-func _on_level_pressed(_level: String) -> void:
-    # Task 10.1 replaces this with _start_round(level).
-    _start_number_game()
+func _on_level_pressed(level: String) -> void:
+    _start_round(level)
 
-func _start_number_game() -> void:
+func _start_round(level: String) -> void:
+    var built: Array = RoundBuilder.build_round(level, TOTAL_QUESTIONS, rng)
+    if built.is_empty():
+        level_unavailable_shown = true
+        _refresh_level_text()
+        return
+    level_unavailable_shown = false
+    selected_level = level
+    round_puzzles = built
+    var state: Dictionary = RoundBuilder.new_round_state()
+    question_index = state["question_index"]
+    score = state["score"]
+    answered = state["answered"]
+    last_answer_correct = false
     home_panel.visible = false
     if level_panel != null:
         level_panel.visible = false
     root_box.visible = true
-    question_index = 0
-    score = 0
-    answered = false
     _restore_button_styles()
     _show_question()
     _update_language_text()
