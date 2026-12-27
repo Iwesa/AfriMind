@@ -28,6 +28,7 @@ func _init() -> void:
         print("AfriMind tests. seed=%d iterations=%d release=%s" % [TEST_SEED, ITERATIONS, str(release_mode)])
         _run_all_tests()
         _run_release_checks()
+        _run_review_integrity_checks()
     print("Summary: passed %d, failed %d, skipped %d" % [passed, failed, skipped])
     quit(1 if failed > 0 else 0)
 
@@ -99,6 +100,9 @@ func _run_all_tests() -> void:
     test_v2_validator_fixes()
     test_v2_hint_lint_policy()
     test_v2_option_quality()
+    test_v2_shipped_bank_calibration()
+    test_release_checks()
+    test_review_integrity()
     # --- End of test registration list. ---
 
 
@@ -5773,12 +5777,2485 @@ func _v2o_next_terms_of_fitting_rules(terms: Array) -> Array:
     return values
 
 
+## ---------------------------------------------------------------------------
+## Shipped-bank calibration tests (task 6.6). Validates: Requirements 2.1, 2.7, 2.8, 2.10, 3.1, 3.2,
+## 3.3, 3.5, 3.6, 3.8, 3.9, 13.2, 14.1, 14.6.
+## Every expected value below is a literal. Sources: the v2 constants list and the "Classification of the
+## existing ten puzzles" table in design.md, the hand-worked v2 rubric arithmetic in the rows (tier base,
+## Messy, Large, Non-round), and the v2 calibration report recorded in
+## tests/logs/task-6.5-revision-v2-evidence.md (per-level d counts and rule ids). Nothing is copied from
+## production output. The 6.5 step 3 bank checks and the round check (real RoundBuilder.build_round,
+## fixed seeds, output read unsorted) run here as part of the normal required run.
+## Validate_bank, the 75-puzzle count, rubric_rating == d and zero lint warnings are already asserted in
+## test_v2_shipped_bank_rubric, test_v2_near_duplicates and test_v2_hint_lint_policy and are not repeated.
+## ---------------------------------------------------------------------------
+const SB_LEVELS: Array[String] = ["beginner", "easy", "intermediate", "advanced", "expert"]
+const SB_BANDS: Array = [[1, 4], [5, 8], [9, 12], [13, 16], [17, 20]]
+## design.md, "Constants for task 6.11".
+const SB_RUBRIC_CONSTANTS := {
+    "RUBRIC_TIER_BEGINNER": 1, "RUBRIC_TIER_EASY": 5, "RUBRIC_TIER_INTERMEDIATE": 9,
+    "RUBRIC_TIER_ADVANCED": 13, "RUBRIC_TIER_EXPERT": 17, "RUBRIC_ADD_SUB_MAX_STEP": 10,
+    "RUBRIC_ROUND": 10, "RUBRIC_ADD_SUB_MAX_ROUND_STEP": 50, "RUBRIC_ADD_SUB_MAX_TERM": 500,
+    "RUBRIC_MUL_DIV_SPLIT": 4, "RUBRIC_MUL_INTERMEDIATE_MAX_NEXT": 500, "RUBRIC_MUL_ADD_ADVANCED_M": 2,
+    "RUBRIC_MUL_ADD_ADVANCED_MAX_N": 9, "RUBRIC_ALT_ADD_SMALL_MAX": 9,
+    "RUBRIC_GROWING_ADD_ADVANCED_MAX_DELTA": 4, "RUBRIC_MESSY_MIN": 6, "RUBRIC_LARGE_ANSWER_MIN": 100,
+    "RUBRIC_NON_ROUND_MIN": 20,
+}
+const SB_TIER_NAMES: Array[String] = ["RUBRIC_TIER_BEGINNER", "RUBRIC_TIER_EASY", "RUBRIC_TIER_INTERMEDIATE", "RUBRIC_TIER_ADVANCED", "RUBRIC_TIER_EXPERT"]
+
+
+## Representative shipped puzzles, worked by hand with the v2 rubric:
+## [level, index, terms, rule, next, tier base, Messy, Large, Non-round, d].
+## Covers the lowest and highest d of every level and every rule family in the bank except fibonacci
+## and square (those two are pinned by the existing-puzzle table).
+func _sb_representative_rows() -> Array:
+    return [
+        ["beginner", 2, [100, 90, 80, 70], {"id": "sub", "n": 10}, 60, 1, 0, 0, 0, 1],
+        ["beginner", 13, [150, 159, 168, 177], {"id": "add", "n": 9}, 186, 1, 1, 1, 1, 4],
+        ["easy", 1, [64, 32, 16, 8], {"id": "div", "n": 2}, 4, 5, 0, 0, 0, 5],
+        ["easy", 10, [110, 135, 160, 185, 210], {"id": "add", "n": 25}, 235, 5, 1, 1, 1, 8],
+        ["intermediate", 1, [1250, 250, 50, 10], {"id": "div", "n": 5}, 2, 9, 0, 0, 0, 9],
+        ["intermediate", 0, [1, 4, 16, 64], {"id": "mul", "n": 4}, 256, 9, 0, 1, 1, 11],
+        ["intermediate", 14, [40, 49, 54, 63, 68], {"id": "alt_add", "x": 9, "y": 5}, 77, 9, 1, 0, 1, 11],
+        ["advanced", 5, [3, 5, 9, 15, 23, 33], {"id": "growing_add", "first": 2, "delta": 2}, 45, 13, 0, 0, 1, 14],
+        ["advanced", 3, [125, 216, 343, 512], {"id": "cube"}, 729, 13, 0, 1, 1, 15],
+        ["advanced", 2, [3, 18, 108, 648], {"id": "mul", "n": 6}, 3888, 13, 1, 1, 1, 16],
+        ["expert", 12, [10, 20, 40, 50, 70], {"id": "alt_add", "x": 10, "y": 20}, 80, 17, 0, 0, 0, 17],
+        ["expert", 9, [2, 16, 58, 184, 562], {"id": "mul_add", "m": 3, "n": 10}, 1696, 17, 0, 1, 1, 19],
+        ["expert", 5, [70, 79, 96, 121, 154], {"id": "growing_add", "first": 9, "delta": 8}, 195, 17, 1, 1, 1, 20],
+    ]
+
+
+## design.md "Classification of the existing ten puzzles", v2 table and the final-bank note:
+## [terms, rule, d, level]. The tenth pre-existing puzzle [2, 3, 5, 8, 12] was replaced.
+func _sb_existing_rows() -> Array:
+    return [
+        [[2, 4, 6, 8], {"id": "add", "n": 2}, 1, "beginner"],
+        [[5, 10, 15, 20], {"id": "add", "n": 5}, 2, "beginner"],
+        [[2, 5, 8, 11], {"id": "add", "n": 3}, 1, "beginner"],
+        [[7, 14, 21, 28], {"id": "add", "n": 7}, 3, "beginner"],
+        [[100, 90, 80, 70], {"id": "sub", "n": 10}, 1, "beginner"],
+        [[64, 32, 16, 8], {"id": "div", "n": 2}, 5, "easy"],
+        [[3, 6, 12, 24], {"id": "mul", "n": 2}, 6, "easy"],
+        [[1, 1, 2, 3, 5], {"id": "fibonacci"}, 5, "easy"],
+        [[1, 4, 9, 16], {"id": "square"}, 6, "easy"],
+        [[3, 4, 6, 9, 13], {"id": "growing_add", "first": 1, "delta": 1}, 9, "intermediate"],
+    ]
+
+
+## v2 calibration report (task 6.5 v2 evidence): level -> [d counts, rule id counts, sum of d].
+func _sb_distribution() -> Dictionary:
+    return {
+        "beginner": [{1: 5, 2: 5, 3: 4, 4: 1}, {"add": 9, "sub": 6}, 31],
+        "easy": [{5: 2, 6: 3, 7: 7, 8: 3}, {"add": 4, "div": 1, "fibonacci": 1, "mul": 5, "square": 1, "sub": 3}, 101],
+        "intermediate": [{9: 4, 10: 6, 11: 5}, {"alt_add": 5, "cube": 1, "div": 2, "fibonacci": 2, "growing_add": 1, "mul": 1, "square": 3}, 151],
+        "advanced": [{14: 3, 15: 7, 16: 5}, {"alt_add": 3, "cube": 2, "growing_add": 3, "mul": 3, "mul_add": 4}, 227],
+        "expert": [{17: 2, 18: 5, 19: 6, 20: 2}, {"alt_add": 3, "growing_add": 6, "mul_add": 6}, 278],
+    }
+
+
+## True when two rule dictionaries hold the same keys and values, in any key order.
+func _sb_same_rule(first: Variant, second: Variant) -> bool:
+    if not first is Dictionary or not second is Dictionary:
+        return false
+    if (first as Dictionary).size() != (second as Dictionary).size():
+        return false
+    for key in first:
+        if not (second as Dictionary).has(key) or second[key] != first[key]:
+            return false
+    return true
+
+
+## Every [level, index] whose terms equal `terms`, across the whole bank.
+func _sb_find_terms(bank: Dictionary, terms: Array) -> Array:
+    var found: Array = []
+    for level in SB_LEVELS:
+        var puzzles: Array = bank.get(level, [])
+        for index in range(puzzles.size()):
+            if puzzles[index] is Dictionary and puzzles[index].get("terms") == terms:
+                found.append([level, index])
+    return found
+
+
+func test_v2_shipped_bank_calibration() -> void:
+    var bank: Dictionary = PuzzleBank.get_bank()
+
+    # Level order, bands and rubric constants (the final v2 values, frozen after task 6.11).
+    check("Shipped calibration: LEVELS is beginner, easy, intermediate, advanced, expert in that order", PuzzleBank.LEVELS == SB_LEVELS, str(PuzzleBank.LEVELS))
+    var band_problems: Array[String] = []
+    for i in range(SB_LEVELS.size()):
+        var actual_band: Variant = PuzzleBank.RATING_BANDS.get(SB_LEVELS[i])
+        if actual_band != SB_BANDS[i]:
+            band_problems.append("%s band %s, expected %s" % [SB_LEVELS[i], str(actual_band), str(SB_BANDS[i])])
+        if i > 0 and int(SB_BANDS[i][0]) != int(SB_BANDS[i - 1][1]) + 1:
+            band_problems.append("literal bands not contiguous at %s" % SB_LEVELS[i])
+    check("Shipped calibration: RATING_BANDS are 1-4, 5-8, 9-12, 13-16, 17-20, contiguous and rising", band_problems.is_empty() and PuzzleBank.RATING_BANDS.size() == SB_LEVELS.size(), "; ".join(band_problems))
+    var constants: Dictionary = (PuzzleBank as GDScript).get_script_constant_map()
+    var constant_problems: Array[String] = []
+    for const_name in SB_RUBRIC_CONSTANTS:
+        if not constants.has(const_name):
+            constant_problems.append("%s missing" % const_name)
+        elif constants[const_name] != SB_RUBRIC_CONSTANTS[const_name]:
+            constant_problems.append("%s is %s, expected %d" % [const_name, str(constants[const_name]), SB_RUBRIC_CONSTANTS[const_name]])
+    check("Shipped calibration: the %d v2 rubric constants equal the design.md values" % SB_RUBRIC_CONSTANTS.size(), constant_problems.is_empty(), "; ".join(constant_problems))
+    var tier_problems: Array[String] = []
+    for i in range(SB_TIER_NAMES.size()):
+        var tier: Variant = constants.get(SB_TIER_NAMES[i])
+        if tier != SB_BANDS[i][0]:
+            tier_problems.append("%s is %s, the %s band starts at %d" % [SB_TIER_NAMES[i], str(tier), SB_LEVELS[i], SB_BANDS[i][0]])
+        if i > 0 and typeof(tier) == TYPE_INT and typeof(constants.get(SB_TIER_NAMES[i - 1])) == TYPE_INT and int(tier) <= int(constants[SB_TIER_NAMES[i - 1]]):
+            tier_problems.append("%s does not rise above %s" % [SB_TIER_NAMES[i], SB_TIER_NAMES[i - 1]])
+    check("Shipped calibration: tier bases rise strictly and each equals the lowest d of its level band", tier_problems.is_empty(), "; ".join(tier_problems))
+
+    # Representative shipped puzzles: identity, stored d and rubric rating against hand-worked literals.
+    var rows: Array = _sb_representative_rows()
+    for entry in rows:
+        var label: String = "%s[%d]" % [entry[0], entry[1]]
+        var problem: String = ""
+        var puzzles: Array = bank.get(entry[0], [])
+        if entry[1] >= puzzles.size():
+            problem = "%s is missing" % label
+        else:
+            var puzzle: Dictionary = puzzles[entry[1]]
+            if puzzle["terms"] != entry[2] or not _sb_same_rule(puzzle["rule"], entry[3]):
+                problem = "%s holds terms %s rule %s, expected %s %s" % [label, str(puzzle["terms"]), str(puzzle["rule"]), str(entry[2]), str(entry[3])]
+            elif puzzle["a"] != entry[4]:
+                problem = "%s answer %s, expected %d" % [label, str(puzzle["a"]), entry[4]]
+            elif puzzle["d"] != entry[9]:
+                problem = "%s stored d %s, expected %d" % [label, str(puzzle["d"]), entry[9]]
+            else:
+                problem = _rv_literal_problem(label, entry[2], entry[3], entry[4], entry[9], int(entry[5]) + int(entry[6]) + int(entry[7]) + int(entry[8]))
+        check("Shipped calibration example %s %s gives d = %d" % [label, entry[3]["id"], entry[9]], problem.is_empty(), problem)
+
+    # The ten pre-existing puzzles sit in the levels the final rubric gives (one replaced, see design.md).
+    var existing_problems: Array[String] = []
+    for entry in _sb_existing_rows():
+        var found: Array = _sb_find_terms(bank, entry[0])
+        if found.size() != 1:
+            existing_problems.append("%s found %d times" % [str(entry[0]), found.size()])
+            continue
+        var puzzle: Dictionary = bank[found[0][0]][found[0][1]]
+        if found[0][0] != entry[3] or puzzle["d"] != entry[2] or not _sb_same_rule(puzzle["rule"], entry[1]):
+            existing_problems.append("%s is in %s with d %s rule %s, expected %s d %d" % [str(entry[0]), found[0][0], str(puzzle["d"]), str(puzzle["rule"]), entry[3], entry[2]])
+    check("Shipped calibration: the existing puzzles are in their v2 levels with their v2 d (design.md table)", existing_problems.is_empty(), "; ".join(existing_problems))
+    var replaced: Array = _sb_find_terms(bank, [2, 3, 5, 8, 12])
+    check("Shipped calibration: the replaced near-duplicate [2, 3, 5, 8, 12] is not in the bank", replaced.is_empty(), str(replaced))
+
+    # The final distribution recorded by the v2 calibration report.
+    var distribution: Dictionary = _sb_distribution()
+    var all_stats: Dictionary = {}
+    for level in SB_LEVELS:
+        var stats: Dictionary = _cal_level_stats(bank.get(level, []))
+        all_stats[level] = stats
+        var expected: Array = distribution[level]
+        var d_text: String = _cal_sorted_counts_text(stats["d_counts"], true)
+        var rule_text: String = _cal_sorted_counts_text(stats["rule_counts"], false)
+        check("Shipped calibration %s: d counts are {%s}" % [level, _cal_sorted_counts_text(expected[0], true)], d_text == _cal_sorted_counts_text(expected[0], true) and int(stats["bad_entries"]) == 0, "got {%s}" % d_text)
+        check("Shipped calibration %s: rule ids are {%s}" % [level, _cal_sorted_counts_text(expected[1], false)], rule_text == _cal_sorted_counts_text(expected[1], false), "got {%s}" % rule_text)
+        check("Shipped calibration %s: sum of d is %d (mean %.3f)" % [level, expected[2], float(expected[2]) / 15.0], int(stats["sum"]) == int(expected[2]), "got %d" % stats["sum"])
+    var overlap: Array[String] = []
+    for i in range(1, SB_LEVELS.size()):
+        if int(all_stats[SB_LEVELS[i]]["min"]) <= int(all_stats[SB_LEVELS[i - 1]]["max"]):
+            overlap.append("%s min %d <= %s max %d" % [SB_LEVELS[i], all_stats[SB_LEVELS[i]]["min"], SB_LEVELS[i - 1], all_stats[SB_LEVELS[i - 1]]["max"]])
+    check("Shipped calibration: every d of a level is above every d of the level before it", overlap.is_empty(), "; ".join(overlap))
+
+    # Task 6.5 step 3 checks, now part of the normal run: bank bounds, spread, progression, rule ids,
+    # and rounds from the real RoundBuilder.build_round with fixed seeds, read in the order returned.
+    _cal_bank_checks(bank)
+    _cal_round_checks()
+
+
+## ---------------------------------------------------------------------------
+## Release mode (task 6.8). Run: godot --path . --headless --script res://tests/run_tests.gd -- --release
+## Reads docs/hint-review.md and docs/difficulty-review.md and fails unless both records are complete and
+## current. This proves a record is complete and matches BANK. It cannot prove that a real person did the
+## review, so the human gate in task 15 still applies. A normal run reports the release checks as skipped.
+## The checkers take the record text and the bank, so they can be tested against a prepared fake record
+## (test_release_checks) without touching the real files.
+## ---------------------------------------------------------------------------
+const REL_HINT_PATH: String = "res://docs/hint-review.md"
+const REL_DIFFICULTY_PATH: String = "res://docs/difficulty-review.md"
+const REL_HINT_ROWS: int = 150
+const REL_MIN_SAMPLE_PER_LEVEL: int = 5
+const REL_NOT_ASSIGNED: String = "not assigned"
+const REL_HINT_PASSED: String = "passed"
+const REL_DIFFICULTY_REVIEWED: String = "reviewed"
+const REL_LANGUAGE_FIELDS := {"en": "hint", "sw": "hint_sw"}
+const REL_PROBLEMS_SHOWN: int = 3
+# Columns a table must have to be read as the record. Other tables in the same file are ignored.
+const REL_HINT_COLUMNS: Array[String] = ["id", "level", "index", "language", "hint_text", "author", "reviewer", "review_status"]
+const REL_DIFFICULTY_COLUMNS: Array[String] = ["id", "level", "index", "author", "reviewers", "review_status"]
+const REL_HINT_CHECKS: Array[String] = [
+    "150 hint rows, one per puzzle and language",
+    "every hint_text matches BANK",
+    "every hint row is passed",
+    "English reviewers differ from authors",
+    "no reviewer is not assigned",
+]
+const REL_DIFFICULTY_CHECKS: Array[String] = [
+    "at least 5 sample rows per level",
+    "lowest and highest d of each level are sampled",
+    "every sample row is reviewed",
+    "reviewers are named and differ from authors",
+]
+# Column lists used only to build the prepared fake records for the self-tests.
+const REL_FAKE_HINT_COLUMNS: Array[String] = [
+    "id", "level", "index", "puzzle_terms", "rule", "language", "field", "hint_text",
+    "author", "reviewer", "reviewer_type", "review_status", "review_date", "comments",
+]
+const REL_FAKE_DIFFICULTY_COLUMNS: Array[String] = [
+    "id", "level", "index", "puzzle_terms", "question_shown", "answer", "rule", "d", "rubric_rating",
+    "sample_reason", "author", "alt_interpretations", "reviewers", "solving_time_seconds", "wrong_attempts",
+    "verdict", "order_comment", "review_status", "review_date", "comments",
+]
+const REL_FAKE_AUTHOR: String = "Fake Author"
+const REL_FAKE_EN_REVIEWER: String = "Fake English Reviewer"
+const REL_FAKE_SW_REVIEWER: String = "Fake Kiswahili Reviewer"
+const REL_FAKE_SAMPLE_REVIEWERS: String = "Fake Reviewer One; Fake Reviewer Two; Fake Reviewer Three"
+const REL_FAKE_FILE_STEM: String = "afrimind_release_selftest"
+
+
 func _run_release_checks() -> void:
     if not release_mode:
         skip("release checks", "not requested (use -- --release)")
         return
-    # Task 6.8 replaces this placeholder with the review-record checks.
-    check("release checks", false, "release checks not implemented yet (task 6.8)")
+    print("Release mode: checking %s and %s" % [REL_HINT_PATH, REL_DIFFICULTY_PATH])
+    var bank: Dictionary = PuzzleBank.get_bank()
+    _rel_report("hint record", _rel_check_hint_record(_rel_read(REL_HINT_PATH), bank))
+    _rel_report("difficulty record", _rel_check_difficulty_record(_rel_read(REL_DIFFICULTY_PATH), bank))
+
+
+## Reads a text file. Returns "" when the file is missing or cannot be opened.
+func _rel_read(path: String) -> String:
+    if not FileAccess.file_exists(path):
+        return ""
+    var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+    if file == null:
+        return ""
+    var text: String = file.get_as_text()
+    file.close()
+    return text.trim_prefix("\uFEFF")
+
+
+func _rel_join(items: Array, limit: int) -> String:
+    var parts: PackedStringArray = PackedStringArray()
+    for item in items:
+        if parts.size() >= limit:
+            break
+        parts.append(str(item))
+    return "; ".join(parts)
+
+
+## Prints one PASS or FAIL line for each named check in a result list.
+func _rel_report(label: String, results: Array) -> void:
+    for result in results:
+        var problems: Array = result["problems"]
+        var detail: String = ""
+        if not problems.is_empty():
+            detail = "%d problem(s). First: %s" % [problems.size(), _rel_join(problems, REL_PROBLEMS_SHOWN)]
+        check("Release: %s: %s" % [label, result["name"]], problems.is_empty(), detail)
+
+
+func _rel_result(check_name: String, problems: Array) -> Dictionary:
+    return {"name": check_name, "problems": problems}
+
+
+func _rel_all_failed(names: Array[String], reason: String) -> Array:
+    var results: Array = []
+    for check_name in names:
+        results.append(_rel_result(check_name, [reason]))
+    return results
+
+
+func _rel_failed_names(results: Array) -> Array[String]:
+    var names: Array[String] = []
+    for result in results:
+        if not (result["problems"] as Array).is_empty():
+            names.append(result["name"])
+    return names
+
+
+## Splits one markdown table line into trimmed cells. Cells may be empty.
+func _rel_split_row(line: String) -> Array[String]:
+    var body: String = line.strip_edges()
+    if body.begins_with("|"):
+        body = body.substr(1)
+    if body.ends_with("|"):
+        body = body.left(body.length() - 1)
+    var cells: Array[String] = []
+    for cell in body.split("|"):
+        cells.append(cell.strip_edges())
+    return cells
+
+
+func _rel_is_separator(line: String) -> bool:
+    var body: String = line.strip_edges()
+    if not body.begins_with("|"):
+        return false
+    for character in body:
+        if not (character in "|-: "):
+            return false
+    return true
+
+
+## Finds the first markdown table whose header has every required column and reads its rows.
+## Returns {"found": bool, "rows": Array of Dictionary (column to cell), "malformed": Array of String}.
+## Handles LF and CRLF. A row with a different number of cells than the header is reported in "malformed".
+func _rel_parse_table(text: String, required: Array[String]) -> Dictionary:
+    var lines: PackedStringArray = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    var header: Array[String] = []
+    var rows: Array = []
+    var malformed: Array[String] = []
+    var in_table: bool = false
+    for line_number in range(lines.size()):
+        var line: String = lines[line_number].strip_edges()
+        if not line.begins_with("|"):
+            if in_table:
+                break
+            continue
+        var cells: Array[String] = _rel_split_row(line)
+        if not in_table:
+            var has_all: bool = true
+            for column in required:
+                if not (column in cells):
+                    has_all = false
+            if has_all:
+                header = cells
+                in_table = true
+            continue
+        if _rel_is_separator(line):
+            continue
+        if cells.size() != header.size():
+            malformed.append("line %d has %d cells, expected %d" % [line_number + 1, cells.size(), header.size()])
+            continue
+        var row: Dictionary = {}
+        for i in range(header.size()):
+            row[header[i]] = cells[i]
+        rows.append(row)
+    return {"found": in_table, "rows": rows, "malformed": malformed}
+
+
+## Returns the BANK puzzle for a level name and an index written as text, or {} when there is none.
+func _rel_puzzle(bank: Dictionary, level: String, index_text: String) -> Dictionary:
+    if not bank.has(level) or not index_text.is_valid_int():
+        return {}
+    var puzzles: Array = bank[level]
+    var index: int = index_text.to_int()
+    if index < 0 or index >= puzzles.size():
+        return {}
+    return puzzles[index]
+
+
+func _rel_key(level: String, index_text: String, suffix: String = "") -> String:
+    var index_key: String = index_text
+    if index_text.is_valid_int():
+        index_key = str(index_text.to_int())
+    return "%s|%s|%s" % [level, index_key, suffix]
+
+
+## Hint record checks. Returns one {"name", "problems"} entry for each name in REL_HINT_CHECKS.
+func _rel_check_hint_record(text: String, bank: Dictionary) -> Array:
+    var table: Dictionary = _rel_parse_table(text, REL_HINT_COLUMNS)
+    if not table["found"]:
+        return _rel_all_failed(REL_HINT_CHECKS, "hint table not found (needs columns %s)" % _rel_join(REL_HINT_COLUMNS, 100))
+    var rows: Array = table["rows"]
+    var count_problems: Array = []
+    for line_problem in table["malformed"]:
+        count_problems.append(line_problem)
+    if rows.size() != REL_HINT_ROWS:
+        count_problems.append("%d rows, expected %d" % [rows.size(), REL_HINT_ROWS])
+    var text_problems: Array = []
+    var status_problems: Array = []
+    var differ_problems: Array = []
+    var assigned_problems: Array = []
+    var seen: Dictionary = {}
+    for row in rows:
+        var row_id: String = row["id"]
+        var language: String = row["language"]
+        var key: String = _rel_key(row["level"], row["index"], language)
+        if seen.has(key):
+            count_problems.append("%s: duplicate row for %s" % [row_id, key])
+        seen[key] = true
+        var puzzle: Dictionary = _rel_puzzle(bank, row["level"], row["index"])
+        if puzzle.is_empty() or not REL_LANGUAGE_FIELDS.has(language):
+            text_problems.append("%s: no such puzzle or language in BANK" % row_id)
+        elif row["hint_text"] != str(puzzle.get(REL_LANGUAGE_FIELDS[language], "")).strip_edges():
+            text_problems.append("%s: hint_text differs from BANK" % row_id)
+        if row["review_status"] != REL_HINT_PASSED:
+            status_problems.append("%s: review_status is '%s'" % [row_id, row["review_status"]])
+        var reviewer: String = row["reviewer"]
+        if language == "en" and not reviewer.is_empty() and reviewer.to_lower() == (row["author"] as String).to_lower():
+            differ_problems.append("%s: reviewer is the author" % row_id)
+        if reviewer.is_empty() or reviewer.to_lower() == REL_NOT_ASSIGNED:
+            assigned_problems.append("%s: reviewer is '%s'" % [row_id, reviewer])
+    for level in bank:
+        for index in range((bank[level] as Array).size()):
+            for language in REL_LANGUAGE_FIELDS:
+                if not seen.has(_rel_key(level, str(index), language)):
+                    count_problems.append("missing row for %s %d %s" % [level, index, language])
+    return [
+        _rel_result(REL_HINT_CHECKS[0], count_problems),
+        _rel_result(REL_HINT_CHECKS[1], text_problems),
+        _rel_result(REL_HINT_CHECKS[2], status_problems),
+        _rel_result(REL_HINT_CHECKS[3], differ_problems),
+        _rel_result(REL_HINT_CHECKS[4], assigned_problems),
+    ]
+
+
+## Difficulty record checks. Returns one {"name", "problems"} entry for each name in REL_DIFFICULTY_CHECKS.
+## The sample rows are read from the sample table. Reviewer names come from its `reviewers` column
+## (names separated by ; or ,). The lowest and highest d of each level are taken from BANK.
+func _rel_check_difficulty_record(text: String, bank: Dictionary) -> Array:
+    var table: Dictionary = _rel_parse_table(text, REL_DIFFICULTY_COLUMNS)
+    if not table["found"]:
+        return _rel_all_failed(REL_DIFFICULTY_CHECKS, "sample table not found (needs columns %s)" % _rel_join(REL_DIFFICULTY_COLUMNS, 100))
+    var rows: Array = table["rows"]
+    var count_problems: Array = []
+    for line_problem in table["malformed"]:
+        count_problems.append(line_problem)
+    var extreme_problems: Array = []
+    var status_problems: Array = []
+    var reviewer_problems: Array = []
+    var seen: Dictionary = {}
+    var distinct_per_level: Dictionary = {}
+    var sampled_d: Dictionary = {}
+    for level in bank:
+        distinct_per_level[level] = 0
+        sampled_d[level] = []
+    for row in rows:
+        var row_id: String = row["id"]
+        var level: String = row["level"]
+        var puzzle: Dictionary = _rel_puzzle(bank, level, row["index"])
+        if puzzle.is_empty():
+            count_problems.append("%s: no such puzzle in BANK" % row_id)
+        else:
+            var key: String = _rel_key(level, row["index"])
+            if seen.has(key):
+                count_problems.append("%s: duplicate sample row for %s" % [row_id, key])
+            else:
+                seen[key] = true
+                distinct_per_level[level] = int(distinct_per_level[level]) + 1
+                (sampled_d[level] as Array).append(int(puzzle.get("d", -1)))
+        if row["review_status"] != REL_DIFFICULTY_REVIEWED:
+            status_problems.append("%s: review_status is '%s'" % [row_id, row["review_status"]])
+        var names: Array[String] = []
+        for name_text in (row["reviewers"] as String).replace(";", ",").split(","):
+            if not name_text.strip_edges().is_empty():
+                names.append(name_text.strip_edges())
+        if names.is_empty():
+            reviewer_problems.append("%s: no reviewer named" % row_id)
+        for reviewer_name in names:
+            if reviewer_name.to_lower() == REL_NOT_ASSIGNED:
+                reviewer_problems.append("%s: reviewer is '%s'" % [row_id, reviewer_name])
+            elif reviewer_name.to_lower() == (row["author"] as String).to_lower():
+                reviewer_problems.append("%s: reviewer '%s' is the author" % [row_id, reviewer_name])
+    for level in bank:
+        if int(distinct_per_level[level]) < REL_MIN_SAMPLE_PER_LEVEL:
+            count_problems.append("%s has %d sample rows, needs %d" % [level, int(distinct_per_level[level]), REL_MIN_SAMPLE_PER_LEVEL])
+        var low: int = 1000000
+        var high: int = -1000000
+        for puzzle in bank[level]:
+            low = mini(low, int(puzzle["d"]))
+            high = maxi(high, int(puzzle["d"]))
+        if not (low in sampled_d[level]):
+            extreme_problems.append("%s: no sampled puzzle has the lowest d (%d)" % [level, low])
+        if not (high in sampled_d[level]):
+            extreme_problems.append("%s: no sampled puzzle has the highest d (%d)" % [level, high])
+    return [
+        _rel_result(REL_DIFFICULTY_CHECKS[0], count_problems),
+        _rel_result(REL_DIFFICULTY_CHECKS[1], extreme_problems),
+        _rel_result(REL_DIFFICULTY_CHECKS[2], status_problems),
+        _rel_result(REL_DIFFICULTY_CHECKS[3], reviewer_problems),
+    ]
+
+
+## --- Prepared fake records for the self-tests (never written over the real records) ---
+
+func _rel_row_line(columns: Array[String], row: Dictionary) -> String:
+    var cells: PackedStringArray = PackedStringArray()
+    for column in columns:
+        cells.append(str(row.get(column, "")))
+    return "| " + " | ".join(cells) + " |"
+
+
+## Renders rows as a markdown document with another table before the record table and prose around it.
+func _rel_render(columns: Array[String], rows: Array, line_end: String) -> String:
+    var header: Dictionary = {}
+    for column in columns:
+        header[column] = column
+    var lines: Array[String] = [
+        "# Fake review record", "", "Prose with a | pipe in it is not a table row.", "",
+        "| rule id | pattern |", "|---|---|", "| add | Add n each time. |", "",
+        "## Rows", "", _rel_row_line(columns, header), "|" + "---|".repeat(columns.size()),
+    ]
+    for row in rows:
+        lines.append(_rel_row_line(columns, row))
+    lines.append_array(["", "Closing prose.", ""])
+    return line_end.join(PackedStringArray(lines))
+
+
+## One row for each puzzle and language, all passed, with an English and a Kiswahili reviewer who are not the author.
+func _rel_fake_hint_rows(bank: Dictionary) -> Array:
+    var rows: Array = []
+    for level in PuzzleBank.LEVELS:
+        var puzzles: Array = bank[level]
+        for index in range(puzzles.size()):
+            for language in REL_LANGUAGE_FIELDS:
+                var field: String = REL_LANGUAGE_FIELDS[language]
+                rows.append({
+                    "id": "%s-%02d-%s" % [level, index, language], "level": level, "index": str(index),
+                    "puzzle_terms": str(puzzles[index]["terms"]), "rule": "fake", "language": language,
+                    "field": field, "hint_text": str(puzzles[index][field]).strip_edges(),
+                    "author": REL_FAKE_AUTHOR,
+                    "reviewer": REL_FAKE_EN_REVIEWER if language == "en" else REL_FAKE_SW_REVIEWER,
+                    "reviewer_type": "independent_english" if language == "en" else "native_kiswahili",
+                    "review_status": REL_HINT_PASSED, "review_date": "2026-01-01", "comments": "",
+                })
+    return rows
+
+
+## Indexes of a level's sample: the first lowest-d and first highest-d puzzle (unless dropped), then others.
+## A dropped extreme also excludes every other puzzle with that d, so the sample really lacks it.
+func _rel_pick_sample(puzzles: Array, drop_lowest: bool, drop_highest: bool) -> Array[int]:
+    var low: int = 1000000
+    var high: int = -1000000
+    for puzzle in puzzles:
+        low = mini(low, int(puzzle["d"]))
+        high = maxi(high, int(puzzle["d"]))
+    var picks: Array[int] = []
+    for index in range(puzzles.size()):
+        if not drop_lowest and int(puzzles[index]["d"]) == low:
+            picks.append(index)
+            break
+    for index in range(puzzles.size()):
+        if not drop_highest and int(puzzles[index]["d"]) == high:
+            picks.append(index)
+            break
+    for index in range(puzzles.size()):
+        var d: int = int(puzzles[index]["d"])
+        if picks.size() >= REL_MIN_SAMPLE_PER_LEVEL:
+            break
+        if picks.has(index) or (drop_lowest and d == low) or (drop_highest and d == high):
+            continue
+        picks.append(index)
+    picks.sort()
+    return picks
+
+
+## Sample rows, all reviewed, with reviewers who are not the author. drop_lowest_level and drop_highest_level
+## name a level whose sample leaves out its lowest-d or highest-d puzzles.
+func _rel_fake_sample_rows(bank: Dictionary, drop_lowest_level: String = "", drop_highest_level: String = "") -> Array:
+    var rows: Array = []
+    for level in PuzzleBank.LEVELS:
+        var puzzles: Array = bank[level]
+        for index in _rel_pick_sample(puzzles, level == drop_lowest_level, level == drop_highest_level):
+            rows.append({
+                "id": "%s-%02d" % [level, index], "level": level, "index": str(index),
+                "puzzle_terms": str(puzzles[index]["terms"]), "answer": str(puzzles[index]["a"]),
+                "rule": "fake", "d": str(puzzles[index]["d"]), "rubric_rating": str(puzzles[index]["d"]),
+                "sample_reason": "fake", "author": REL_FAKE_AUTHOR, "reviewers": REL_FAKE_SAMPLE_REVIEWERS,
+                "verdict": "appropriate", "review_status": REL_DIFFICULTY_REVIEWED, "review_date": "2026-01-01",
+            })
+    return rows
+
+
+## Indexes (into rows) of the sample rows of a level whose d is neither the level's lowest nor highest.
+func _rel_middle_rows(rows: Array, level: String, bank: Dictionary) -> Array[int]:
+    var low: int = 1000000
+    var high: int = -1000000
+    for puzzle in bank[level]:
+        low = mini(low, int(puzzle["d"]))
+        high = maxi(high, int(puzzle["d"]))
+    var found: Array[int] = []
+    for i in range(rows.size()):
+        if rows[i]["level"] != level:
+            continue
+        var d: int = int(bank[level][int(rows[i]["index"])]["d"])
+        if d != low and d != high:
+            found.append(i)
+    return found
+
+
+func _rel_hint_text(rows: Array, line_end: String = "\n") -> String:
+    return _rel_render(REL_FAKE_HINT_COLUMNS, rows, line_end)
+
+
+func _rel_difficulty_text(rows: Array, line_end: String = "\n") -> String:
+    return _rel_render(REL_FAKE_DIFFICULTY_COLUMNS, rows, line_end)
+
+
+## Asserts that exactly the expected checks failed.
+func _rel_case(label: String, results: Array, expected: Array[String]) -> void:
+    var actual: Array[String] = _rel_failed_names(results)
+    var wanted: Array[String] = expected.duplicate()
+    actual.sort()
+    wanted.sort()
+    check("Release self-test: %s" % label, actual == wanted, "failed checks %s, expected %s" % [str(actual), str(wanted)])
+
+
+func test_release_checks() -> void:
+    var bank: Dictionary = PuzzleBank.get_bank()
+    var pipe_free: bool = true
+    for level in bank:
+        for puzzle in bank[level]:
+            if "|" in str(puzzle["hint"]) or "|" in str(puzzle["hint_sw"]):
+                pipe_free = false
+    check("Release self-test: no BANK hint contains a table separator, so rows can be rendered", pipe_free)
+    _rel_test_hint_cases(bank)
+    _rel_test_difficulty_cases(bank)
+    _rel_test_files(bank)
+    _rel_test_real_records(bank)
+
+
+func _rel_test_hint_cases(bank: Dictionary) -> void:
+    var none: Array[String] = []
+    var counts: Array[String] = [REL_HINT_CHECKS[0]]
+    var texts: Array[String] = [REL_HINT_CHECKS[1]]
+    var statuses: Array[String] = [REL_HINT_CHECKS[2]]
+    var differs: Array[String] = [REL_HINT_CHECKS[3]]
+    var assigned: Array[String] = [REL_HINT_CHECKS[4]]
+    var rows: Array = _rel_fake_hint_rows(bank)
+    check("Release self-test: fake hint record has 150 rows", rows.size() == REL_HINT_ROWS, str(rows.size()))
+    _rel_case("fake hint record, all passed, passes every check", _rel_check_hint_record(_rel_hint_text(rows), bank), none)
+    _rel_case("fake hint record with CRLF line endings passes", _rel_check_hint_record(_rel_hint_text(rows, "\r\n"), bank), none)
+    # Row count and coverage.
+    rows = _rel_fake_hint_rows(bank)
+    rows.pop_back()
+    _rel_case("149 rows fails the row count", _rel_check_hint_record(_rel_hint_text(rows), bank), counts)
+    rows = _rel_fake_hint_rows(bank)
+    rows.append(rows[0].duplicate())
+    _rel_case("151 rows fails the row count", _rel_check_hint_record(_rel_hint_text(rows), bank), counts)
+    rows = _rel_fake_hint_rows(bank)
+    rows[REL_HINT_ROWS - 1] = rows[0].duplicate()
+    _rel_case("150 rows with one puzzle twice and one missing fails the row count", _rel_check_hint_record(_rel_hint_text(rows), bank), counts)
+    rows = _rel_fake_hint_rows(bank)
+    var broken: String = _rel_hint_text(rows).replace("| fake | en | hint |", "| fake | extra | en | hint |")
+    _rel_case("a row with an extra cell fails the row count", _rel_check_hint_record(broken, bank), counts)
+    # hint_text against BANK.
+    rows = _rel_fake_hint_rows(bank)
+    rows[0]["hint_text"] = str(rows[0]["hint_text"]) + " Extra."
+    _rel_case("English hint_text differing from BANK fails", _rel_check_hint_record(_rel_hint_text(rows), bank), texts)
+    rows = _rel_fake_hint_rows(bank)
+    rows[1]["hint_text"] = rows[0]["hint_text"]
+    _rel_case("Kiswahili row holding the English text fails", _rel_check_hint_record(_rel_hint_text(rows), bank), texts)
+    rows = _rel_fake_hint_rows(bank)
+    rows[3]["hint_text"] = str(rows[3]["hint_text"]) + " Extra."
+    _rel_case("Kiswahili hint_text differing from BANK fails", _rel_check_hint_record(_rel_hint_text(rows), bank), texts)
+    # review_status.
+    rows = _rel_fake_hint_rows(bank)
+    rows[10]["review_status"] = "not_reviewed"
+    _rel_case("one row not_reviewed fails", _rel_check_hint_record(_rel_hint_text(rows), bank), statuses)
+    rows = _rel_fake_hint_rows(bank)
+    rows[149]["review_status"] = "changes_requested"
+    _rel_case("one row changes_requested fails", _rel_check_hint_record(_rel_hint_text(rows), bank), statuses)
+    # English reviewer versus author.
+    rows = _rel_fake_hint_rows(bank)
+    rows[2]["reviewer"] = rows[2]["author"]
+    _rel_case("English reviewer equal to author fails", _rel_check_hint_record(_rel_hint_text(rows), bank), differs)
+    rows = _rel_fake_hint_rows(bank)
+    rows[2]["reviewer"] = str(rows[2]["author"]).to_upper()
+    _rel_case("English reviewer equal to author in other letter case fails", _rel_check_hint_record(_rel_hint_text(rows), bank), differs)
+    rows = _rel_fake_hint_rows(bank)
+    rows[3]["reviewer"] = rows[3]["author"]
+    _rel_case("Kiswahili reviewer equal to author is outside this check", _rel_check_hint_record(_rel_hint_text(rows), bank), none)
+    # Reviewer not assigned.
+    rows = _rel_fake_hint_rows(bank)
+    rows[4]["reviewer"] = REL_NOT_ASSIGNED
+    _rel_case("English reviewer not assigned fails", _rel_check_hint_record(_rel_hint_text(rows), bank), assigned)
+    rows = _rel_fake_hint_rows(bank)
+    rows[5]["reviewer"] = REL_NOT_ASSIGNED
+    _rel_case("Kiswahili reviewer not assigned fails", _rel_check_hint_record(_rel_hint_text(rows), bank), assigned)
+    rows = _rel_fake_hint_rows(bank)
+    rows[6]["reviewer"] = ""
+    _rel_case("empty reviewer fails", _rel_check_hint_record(_rel_hint_text(rows), bank), assigned)
+    # A record in the shape of the real blank one.
+    rows = _rel_fake_hint_rows(bank)
+    for row in rows:
+        row["review_status"] = "not_reviewed"
+        row["reviewer"] = REL_NOT_ASSIGNED
+        row["review_date"] = ""
+    var blank_failures: Array[String] = [REL_HINT_CHECKS[2], REL_HINT_CHECKS[4]]
+    _rel_case("blank hint record (not_reviewed, not assigned) fails status and reviewer", _rel_check_hint_record(_rel_hint_text(rows), bank), blank_failures)
+    # No table.
+    _rel_case("empty text fails every check", _rel_check_hint_record("", bank), REL_HINT_CHECKS)
+    _rel_case("text with only another table fails every check", _rel_check_hint_record("| rule id | pattern |\n|---|---|\n| add | x |\n", bank), REL_HINT_CHECKS)
+
+
+func _rel_test_difficulty_cases(bank: Dictionary) -> void:
+    var none: Array[String] = []
+    var counts: Array[String] = [REL_DIFFICULTY_CHECKS[0]]
+    var extremes: Array[String] = [REL_DIFFICULTY_CHECKS[1]]
+    var statuses: Array[String] = [REL_DIFFICULTY_CHECKS[2]]
+    var reviewers: Array[String] = [REL_DIFFICULTY_CHECKS[3]]
+    var rows: Array = _rel_fake_sample_rows(bank)
+    check("Release self-test: fake sample has 5 rows for each of the 5 levels", rows.size() == 25, str(rows.size()))
+    _rel_case("fake difficulty record, all reviewed, passes every check", _rel_check_difficulty_record(_rel_difficulty_text(rows), bank), none)
+    _rel_case("fake difficulty record with CRLF line endings passes", _rel_check_difficulty_record(_rel_difficulty_text(rows, "\r\n"), bank), none)
+    # Rows per level.
+    rows = _rel_fake_sample_rows(bank)
+    var mutated_level: String = ""
+    var middle: Array[int] = []
+    for level in PuzzleBank.LEVELS:
+        middle = _rel_middle_rows(rows, level, bank)
+        if middle.size() >= 2:
+            mutated_level = level
+            break
+    check("Release self-test: some fake sample level has two middle rows to mutate", middle.size() >= 2, str(middle))
+    if middle.size() >= 2:
+        rows.remove_at(middle[0])
+        _rel_case("4 sample rows in the %s level fails the row count only" % mutated_level, _rel_check_difficulty_record(_rel_difficulty_text(rows), bank), counts)
+        rows = _rel_fake_sample_rows(bank)
+        rows[middle[0]] = rows[middle[1]].duplicate()
+        _rel_case("the same puzzle sampled twice counts once and fails the row count", _rel_check_difficulty_record(_rel_difficulty_text(rows), bank), counts)
+    rows = _rel_fake_sample_rows(bank)
+    var kept: Array = []
+    for row in rows:
+        if row["level"] != "expert":
+            kept.append(row)
+    var both: Array[String] = [REL_DIFFICULTY_CHECKS[0], REL_DIFFICULTY_CHECKS[1]]
+    _rel_case("a level with no sample rows fails the row count and the lowest and highest d", _rel_check_difficulty_record(_rel_difficulty_text(kept), bank), both)
+    # Lowest and highest d.
+    rows = _rel_fake_sample_rows(bank, "easy", "")
+    check("Release self-test: the sample without the lowest easy d still has 5 easy rows", rows.size() == 25, str(rows.size()))
+    _rel_case("sample missing the lowest d of a level fails", _rel_check_difficulty_record(_rel_difficulty_text(rows), bank), extremes)
+    rows = _rel_fake_sample_rows(bank, "", "expert")
+    check("Release self-test: the sample without the highest expert d still has 5 expert rows", rows.size() == 25, str(rows.size()))
+    _rel_case("sample missing the highest d of a level fails", _rel_check_difficulty_record(_rel_difficulty_text(rows), bank), extremes)
+    # review_status.
+    rows = _rel_fake_sample_rows(bank)
+    rows[7]["review_status"] = "not_reviewed"
+    _rel_case("one sample row not_reviewed fails", _rel_check_difficulty_record(_rel_difficulty_text(rows), bank), statuses)
+    # Reviewer versus author, and named reviewers.
+    rows = _rel_fake_sample_rows(bank)
+    rows[3]["reviewers"] = rows[3]["author"]
+    _rel_case("the only reviewer equal to the author fails", _rel_check_difficulty_record(_rel_difficulty_text(rows), bank), reviewers)
+    rows = _rel_fake_sample_rows(bank)
+    rows[3]["reviewers"] = "Fake Reviewer One, %s" % str(rows[3]["author"]).to_upper()
+    _rel_case("the author among several reviewers (other case, comma) fails", _rel_check_difficulty_record(_rel_difficulty_text(rows), bank), reviewers)
+    rows = _rel_fake_sample_rows(bank)
+    rows[4]["reviewers"] = REL_NOT_ASSIGNED
+    _rel_case("a reviewed row whose reviewer is not assigned fails", _rel_check_difficulty_record(_rel_difficulty_text(rows), bank), reviewers)
+    rows = _rel_fake_sample_rows(bank)
+    rows[4]["reviewers"] = ""
+    _rel_case("a reviewed row with no reviewer fails", _rel_check_difficulty_record(_rel_difficulty_text(rows), bank), reviewers)
+    # A record in the shape of the real blank one.
+    rows = _rel_fake_sample_rows(bank)
+    for row in rows:
+        row["review_status"] = "not_reviewed"
+        row["reviewers"] = REL_NOT_ASSIGNED
+        row["review_date"] = ""
+    var blank_failures: Array[String] = [REL_DIFFICULTY_CHECKS[2], REL_DIFFICULTY_CHECKS[3]]
+    _rel_case("blank difficulty record (not_reviewed, not assigned) fails status and reviewer", _rel_check_difficulty_record(_rel_difficulty_text(rows), bank), blank_failures)
+    # No table.
+    _rel_case("empty text fails every check", _rel_check_difficulty_record("", bank), REL_DIFFICULTY_CHECKS)
+    var reviews_only: String = "| sample_id | reviewer | verdict |\n|---|---|---|\n| easy-01 | A | appropriate |\n"
+    _rel_case("text with only a reviews table fails every check", _rel_check_difficulty_record(reviews_only, bank), REL_DIFFICULTY_CHECKS)
+
+
+## Writes the fake records to the temp folder, reads them back through the same reader the release mode uses,
+## and removes them. The real records are never written.
+func _rel_test_files(bank: Dictionary) -> void:
+    var none: Array[String] = []
+    var hint_path: String = OS.get_temp_dir().path_join("%s_hint.md" % REL_FAKE_FILE_STEM)
+    var difficulty_path: String = OS.get_temp_dir().path_join("%s_difficulty.md" % REL_FAKE_FILE_STEM)
+    var wrote: bool = _rel_write(hint_path, _rel_hint_text(_rel_fake_hint_rows(bank), "\r\n"))
+    wrote = _rel_write(difficulty_path, _rel_difficulty_text(_rel_fake_sample_rows(bank), "\r\n")) and wrote
+    check("Release self-test: fake records written to the temp folder", wrote, OS.get_temp_dir())
+    _rel_case("fake hint file read from disk passes", _rel_check_hint_record(_rel_read(hint_path), bank), none)
+    _rel_case("fake difficulty file read from disk passes", _rel_check_difficulty_record(_rel_read(difficulty_path), bank), none)
+    DirAccess.remove_absolute(hint_path)
+    DirAccess.remove_absolute(difficulty_path)
+    check("Release self-test: fake record files removed from the temp folder", not FileAccess.file_exists(hint_path) and not FileAccess.file_exists(difficulty_path))
+    check("Release self-test: a missing file reads as empty text", _rel_read(hint_path).is_empty())
+    _rel_case("a missing hint file fails every check", _rel_check_hint_record(_rel_read(hint_path), bank), REL_HINT_CHECKS)
+    _rel_case("a missing difficulty file fails every check", _rel_check_difficulty_record(_rel_read(difficulty_path), bank), REL_DIFFICULTY_CHECKS)
+
+
+func _rel_write(path: String, text: String) -> bool:
+    var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+    if file == null:
+        return false
+    file.store_string(text)
+    file.close()
+    return true
+
+
+## Reads the real records (read-only). The structure checks must pass on them. The review checks are not
+## asserted here, because they are expected to pass only after the human reviews of task 15. The -- --release
+## run is where the real review state is checked.
+func _rel_test_real_records(bank: Dictionary) -> void:
+    var hint_results: Array = _rel_check_hint_record(_rel_read(REL_HINT_PATH), bank)
+    var hint_failed: Array[String] = _rel_failed_names(hint_results)
+    check("Release self-test: real hint record has 150 rows, one per puzzle and language", not (REL_HINT_CHECKS[0] in hint_failed), str(hint_failed))
+    check("Release self-test: real hint record hint_text matches BANK on every row", not (REL_HINT_CHECKS[1] in hint_failed), str(hint_failed))
+    var difficulty_results: Array = _rel_check_difficulty_record(_rel_read(REL_DIFFICULTY_PATH), bank)
+    var difficulty_failed: Array[String] = _rel_failed_names(difficulty_results)
+    check("Release self-test: real difficulty record has 5 sample rows per level", not (REL_DIFFICULTY_CHECKS[0] in difficulty_failed), str(difficulty_failed))
+    check("Release self-test: real difficulty record samples the lowest and highest d of each level", not (REL_DIFFICULTY_CHECKS[1] in difficulty_failed), str(difficulty_failed))
+
+
+## ---------------------------------------------------------------------------
+## Difficulty review integrity (task 6.16, requirements 2.23 to 2.27). Release mode: append `-- --release`.
+## Extends the task 6.8 release checks without changing them. The Reviews table in docs/difficulty-review.md
+## is the authoritative record of who reviewed what. The sample table's `reviewers` column is only a
+## `;`-separated summary that is compared with it. `_rvw_validate` is a pure, read-only function of the record
+## text, the tasks.md Notes text and the bank. It returns structured errors and never edits a record, the bank,
+## a status or an approval. This proves a record is consistent. It cannot prove a person did the review, so the
+## human gate in task 15 still applies. A normal run reports the release checks as skipped and runs the
+## self-tests (test_review_integrity) on prepared fake records.
+## ---------------------------------------------------------------------------
+const RVW_TASKS_PATH: String = "res://.kiro/specs/number-challenge-difficulty-system/tasks.md"
+const RVW_EXCEPTION_HEADING: String = "Reviewer-count exceptions (requirement 2.24)"
+const RVW_MIN_REVIEWERS: int = 3
+const RVW_EXCEPTION_COUNTS: Array[String] = ["1", "2"]
+const RVW_NOT_RECORDED: String = "not recorded"
+const RVW_STATUS_REVIEWED: String = "reviewed"
+const RVW_STATUS_NOT_REVIEWED: String = "not_reviewed"
+const RVW_STATUS_PREFIX: String = "STATUS_"
+const RVW_SAMPLE_PER_LEVEL: int = 5
+const RVW_SEED_BASE: int = 6900
+const RVW_RANDOM_MAX_INDEX: int = 14
+const RVW_MAX_DRAWS: int = 10000
+const RVW_REASON_LOWEST: String = "lowest in level"
+const RVW_REASON_HIGHEST: String = "highest in level"
+const RVW_REASON_RULE: String = "rule coverage"
+const RVW_REASON_RANDOM: String = "random"
+# Rule ids in the order of the rule table (design.md, "Selection order", step 2).
+const RVW_RULE_ORDER: Array[String] = [
+    "add", "sub", "mul", "div", "square", "cube", "fibonacci", "growing_add", "mul_add", "alt_add",
+]
+const RVW_SAMPLE_COLUMNS: Array[String] = [
+    "id", "level", "index", "puzzle_terms", "answer", "rule", "d", "sample_reason", "author", "reviewers", "review_status",
+]
+const RVW_SAMPLE_REQUIRED_CELLS: Array[String] = [
+    "id", "level", "index", "puzzle_terms", "answer", "rule", "d", "sample_reason", "author", "review_status",
+]
+const RVW_REVIEW_COLUMNS: Array[String] = [
+    "sample_id", "reviewer", "math_confidence", "solving_time_seconds", "wrong_attempts", "verdict",
+    "order_comment", "comments", "review_date",
+]
+const RVW_EXCEPTION_COLUMNS: Array[String] = [
+    "sample_id", "puzzle_terms", "approved_reviewer_count", "reason", "approval_reference",
+]
+# Error codes (design.md, "Error reporting"). Each value equals its code name.
+const RVW_SAMPLE_ID_DUPLICATE: String = "SAMPLE_ID_DUPLICATE"
+const RVW_SAMPLE_ID_MISMATCH: String = "SAMPLE_ID_MISMATCH"
+const RVW_SAMPLE_NOT_IN_BANK: String = "SAMPLE_NOT_IN_BANK"
+const RVW_REVIEW_UNKNOWN_SAMPLE: String = "REVIEW_UNKNOWN_SAMPLE"
+const RVW_REVIEWER_BLANK: String = "REVIEWER_BLANK"
+const RVW_REVIEWER_NOT_ASSIGNED: String = "REVIEWER_NOT_ASSIGNED"
+const RVW_REVIEWER_NOT_RECORDED: String = "REVIEWER_NOT_RECORDED"
+const RVW_REVIEWER_IS_AUTHOR: String = "REVIEWER_IS_AUTHOR"
+const RVW_REVIEWER_DUPLICATE: String = "REVIEWER_DUPLICATE"
+const RVW_SUMMARY_REVIEWER_WITHOUT_REVIEW: String = "SUMMARY_REVIEWER_WITHOUT_REVIEW"
+const RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY: String = "REVIEW_REVIEWER_NOT_IN_SUMMARY"
+const RVW_REVIEWER_COUNT_SHORT: String = "REVIEWER_COUNT_SHORT"
+const RVW_EXCEPTION_INCOMPLETE: String = "EXCEPTION_INCOMPLETE"
+const RVW_EXCEPTION_AMBIGUOUS: String = "EXCEPTION_AMBIGUOUS"
+const RVW_FIELD_MISSING: String = "FIELD_MISSING"
+const RVW_FIELD_MALFORMED: String = "FIELD_MALFORMED"
+const RVW_TERMS_STALE: String = "TERMS_STALE"
+const RVW_RULE_STALE: String = "RULE_STALE"
+const RVW_ANSWER_STALE: String = "ANSWER_STALE"
+const RVW_D_STALE: String = "D_STALE"
+const RVW_SAMPLE_SELECTION_MISMATCH: String = "SAMPLE_SELECTION_MISMATCH"
+const RVW_AUTHOR_IDENTITY_INVALID: String = "AUTHOR_IDENTITY_INVALID"
+const RVW_STATUS_REVIEWED_INVALID: String = "STATUS_REVIEWED_INVALID"
+const RVW_STATUS_NOT_REVIEWED_COMPLETE: String = "STATUS_NOT_REVIEWED_COMPLETE"
+# Named release checks. Each error code belongs to exactly one check (test_review_integrity asserts this).
+const RVW_CHECKS := [
+    {"name": "sample ids are unique, match level and index, and exist in BANK", "codes": [
+        RVW_SAMPLE_ID_DUPLICATE, RVW_SAMPLE_ID_MISMATCH, RVW_SAMPLE_NOT_IN_BANK, RVW_REVIEW_UNKNOWN_SAMPLE,
+    ]},
+    {"name": "reviewer identities are valid, unique and not the author", "codes": [
+        RVW_REVIEWER_BLANK, RVW_REVIEWER_NOT_ASSIGNED, RVW_REVIEWER_NOT_RECORDED, RVW_REVIEWER_IS_AUTHOR,
+        RVW_REVIEWER_DUPLICATE,
+    ]},
+    {"name": "sample reviewers summary matches the Reviews table", "codes": [
+        RVW_SUMMARY_REVIEWER_WITHOUT_REVIEW, RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY,
+    ]},
+    {"name": "at least 3 independent reviewers or a complete approved exception", "codes": [
+        RVW_REVIEWER_COUNT_SHORT, RVW_EXCEPTION_INCOMPLETE, RVW_EXCEPTION_AMBIGUOUS,
+    ]},
+    {"name": "no missing or malformed field", "codes": [RVW_FIELD_MISSING, RVW_FIELD_MALFORMED]},
+    {"name": "puzzle_terms, rule, answer and d match BANK", "codes": [
+        RVW_TERMS_STALE, RVW_RULE_STALE, RVW_ANSWER_STALE, RVW_D_STALE,
+    ]},
+    {"name": "sample equals the documented selection order", "codes": [RVW_SAMPLE_SELECTION_MISMATCH]},
+    {"name": "review_status matches the Reviews rows", "codes": [
+        RVW_STATUS_REVIEWED_INVALID, RVW_STATUS_NOT_REVIEWED_COMPLETE,
+    ]},
+    {"name": "sample author identity is recorded (task 6.17)", "codes": [RVW_AUTHOR_IDENTITY_INVALID]},
+]
+
+
+## Release-mode entry for the review integrity checks. A normal run does nothing here: the single skip line of
+## _run_release_checks already reports that the release checks were not requested.
+func _run_review_integrity_checks() -> void:
+    if not release_mode:
+        return
+    print("Release mode: checking review integrity of %s against %s" % [REL_DIFFICULTY_PATH, RVW_TASKS_PATH])
+    var notes_text: String = _rel_read(RVW_TASKS_PATH)
+    if notes_text.is_empty():
+        print("NOTE %s could not be read, so no reviewer-count exception can be approved." % RVW_TASKS_PATH)
+    var errors: Array = _rvw_validate(_rel_read(REL_DIFFICULTY_PATH), notes_text, PuzzleBank.get_bank())
+    _rel_report("review integrity", _rvw_group_results(errors))
+
+
+## Groups validator errors into one {"name", "problems"} result for each entry of RVW_CHECKS.
+func _rvw_group_results(errors: Array) -> Array:
+    var results: Array = []
+    for entry in RVW_CHECKS:
+        var problems: Array = []
+        for error in errors:
+            if (entry["codes"] as Array).has(error["code"]):
+                problems.append(_rvw_describe(error))
+        results.append(_rel_result(entry["name"], problems))
+    return results
+
+
+func _rvw_describe(error: Dictionary) -> String:
+    var who: String = str(error["sample_id"])
+    if not (error["reviewer"] as String).is_empty():
+        who += " (reviewer '%s')" % error["reviewer"]
+    return "%s %s %s: %s" % [who, error["code"], error["field"], error["message"]]
+
+
+func _rvw_normalize(reviewer_name: String) -> String:
+    return reviewer_name.strip_edges().to_lower()
+
+
+## Returns the error code for an invalid reviewer identity (already normalized), or "" for a valid one.
+func _rvw_identity_code(normalized: String) -> String:
+    if normalized.is_empty():
+        return RVW_REVIEWER_BLANK
+    if normalized == REL_NOT_ASSIGNED:
+        return RVW_REVIEWER_NOT_ASSIGNED
+    if normalized == RVW_NOT_RECORDED:
+        return RVW_REVIEWER_NOT_RECORDED
+    return ""
+
+
+## An author identity is valid when, after trimming and ignoring case, it is not empty, `not recorded` or
+## `not assigned` (task 6.17). Nothing else is a placeholder, so a name with spaces or punctuation is valid.
+func _rvw_author_valid(author: String) -> bool:
+    var normalized: String = _rvw_normalize(author)
+    return not normalized.is_empty() and normalized != REL_NOT_ASSIGNED and normalized != RVW_NOT_RECORDED
+
+
+## A sink collects errors in a list and counts, for each sample, the errors that are not status errors.
+func _rvw_sink(counts: Dictionary) -> Dictionary:
+    return {"list": [], "counts": counts}
+
+
+func _rvw_push(sink: Dictionary, code: String, sample_id: String, reviewer: String, field: String, message: String) -> void:
+    (sink["list"] as Array).append({
+        "code": code, "sample_id": sample_id, "reviewer": reviewer, "field": field, "message": message,
+    })
+    if not code.begins_with(RVW_STATUS_PREFIX):
+        var counts: Dictionary = sink["counts"]
+        counts[sample_id] = int(counts.get(sample_id, 0)) + 1
+
+
+## Validates the difficulty review record. Pure and read-only. Returns every error as
+## {code, sample_id, reviewer, field, message}, or [] when there is none. The order is: sample table rows, the
+## sample set against the derived selection, the exception table, the Reviews table rows, then status errors.
+func _rvw_validate(record_text: String, notes_text: String, bank: Dictionary) -> Array:
+    var counts: Dictionary = {}
+    var sample_sink: Dictionary = _rvw_sink(counts)
+    var exception_sink: Dictionary = _rvw_sink(counts)
+    var review_sink: Dictionary = _rvw_sink(counts)
+    var status_sink: Dictionary = _rvw_sink(counts)
+    var sample_table: Dictionary = _rel_parse_table(record_text, RVW_SAMPLE_COLUMNS)
+    if not sample_table["found"]:
+        _rvw_push(sample_sink, RVW_FIELD_MISSING, "", "", "sample table", "sample table not found (needs columns %s)" % _rel_join(RVW_SAMPLE_COLUMNS, 100))
+        return sample_sink["list"]
+    var review_table: Dictionary = _rel_parse_table(record_text, RVW_REVIEW_COLUMNS)
+    var rows: Array = sample_table["rows"]
+    var by_id: Dictionary = {}
+    var summaries: Dictionary = {}
+    for row in rows:
+        var sample_id: String = row["id"]
+        if not sample_id.is_empty() and not by_id.has(sample_id):
+            by_id[sample_id] = row
+            summaries[sample_id] = _rvw_read_summary(sample_id, row["reviewers"], _rvw_sink({}))
+    var reviews: Dictionary = _rvw_read_reviews(review_table, by_id, summaries, review_sink)
+    var approved: Dictionary = _rvw_read_exceptions(notes_text, by_id, exception_sink)
+    var derived: Dictionary = _rvw_derive_sample(bank)
+    var context: Dictionary = {
+        "bank": bank, "reviews": reviews, "approved": approved, "derived": derived, "by_id": by_id,
+        "seen": {}, "reasons": _rvw_reason_map(derived),
+    }
+    for line_problem in sample_table["malformed"]:
+        _rvw_push(sample_sink, RVW_FIELD_MALFORMED, "", "", "sample row", str(line_problem))
+    for row in rows:
+        _rvw_check_sample_row(row, context, sample_sink)
+    _rvw_check_selection_set(context, sample_sink)
+    _rvw_check_status(by_id, counts, status_sink)
+    var errors: Array = []
+    errors.append_array(sample_sink["list"])
+    errors.append_array(exception_sink["list"])
+    errors.append_array(review_sink["list"])
+    errors.append_array(status_sink["list"])
+    return errors
+
+
+## Reads a `reviewers` summary, split on `;` only. Returns the valid names as {normalized: written}.
+## An empty summary or exactly `not assigned` claims no reviewer. Blank, `not assigned` and `not recorded`
+## parts, and a name written twice, are pushed as errors and are not valid summary reviewers.
+func _rvw_read_summary(sample_id: String, summary: String, sink: Dictionary) -> Dictionary:
+    var names: Dictionary = {}
+    var whole: String = _rvw_normalize(summary)
+    if whole.is_empty() or whole == REL_NOT_ASSIGNED:
+        return names
+    for part in summary.split(";", true):
+        var written: String = part.strip_edges()
+        var normalized: String = _rvw_normalize(part)
+        var code: String = _rvw_identity_code(normalized)
+        if not code.is_empty():
+            _rvw_push(sink, code, sample_id, written, "reviewers", "the summary lists an invalid reviewer identity")
+        elif names.has(normalized):
+            _rvw_push(sink, RVW_REVIEWER_DUPLICATE, sample_id, written, "reviewers", "the summary lists this reviewer twice")
+        else:
+            names[normalized] = written
+    return names
+
+
+## Reads the Reviews table. Returns {"all": {sample_id: {name: true}}, "valid": {sample_id: {name: true}}}.
+## "all" holds every valid identity that has a row. "valid" holds those that count: not the author and not a
+## repeat. Errors go to the sink in table order.
+func _rvw_read_reviews(table: Dictionary, by_id: Dictionary, summaries: Dictionary, sink: Dictionary) -> Dictionary:
+    var all_names: Dictionary = {}
+    var valid_names: Dictionary = {}
+    if not table["found"]:
+        _rvw_push(sink, RVW_FIELD_MISSING, "", "", "reviews table", "Reviews table not found (needs columns %s)" % _rel_join(RVW_REVIEW_COLUMNS, 100))
+        return {"all": all_names, "valid": valid_names}
+    for line_problem in table["malformed"]:
+        _rvw_push(sink, RVW_FIELD_MALFORMED, "", "", "reviews row", str(line_problem))
+    for row in table["rows"]:
+        var sample_id: String = row["sample_id"]
+        var written: String = row["reviewer"]
+        if sample_id.is_empty():
+            _rvw_push(sink, RVW_FIELD_MISSING, "", written, "sample_id", "a review row has no sample_id")
+            continue
+        if not by_id.has(sample_id):
+            _rvw_push(sink, RVW_REVIEW_UNKNOWN_SAMPLE, sample_id, written, "sample_id", "the review row names no sample in the sample table")
+            continue
+        var normalized: String = _rvw_normalize(written)
+        var code: String = _rvw_identity_code(normalized)
+        if not code.is_empty():
+            _rvw_push(sink, code, sample_id, written, "reviewer", "the reviewer identity is not valid and does not count")
+            continue
+        if not all_names.has(sample_id):
+            all_names[sample_id] = {}
+            valid_names[sample_id] = {}
+        if (all_names[sample_id] as Dictionary).has(normalized):
+            _rvw_push(sink, RVW_REVIEWER_DUPLICATE, sample_id, written, "reviewer", "a second review row for the same reviewer does not count")
+            continue
+        all_names[sample_id][normalized] = true
+        if normalized == _rvw_normalize(by_id[sample_id]["author"]):
+            _rvw_push(sink, RVW_REVIEWER_IS_AUTHOR, sample_id, written, "reviewer", "the reviewer is the author of this puzzle and does not count")
+        else:
+            valid_names[sample_id][normalized] = true
+        if not (summaries[sample_id] as Dictionary).has(normalized):
+            _rvw_push(sink, RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY, sample_id, written, "reviewers", "the reviewer has a review row but is not in the sample's reviewers summary")
+    return {"all": all_names, "valid": valid_names}
+
+
+## Returns the part of the Notes text under the exceptions heading, up to the next heading. When the heading
+## is absent the whole text is returned.
+func _rvw_notes_section(notes_text: String) -> String:
+    var lines: PackedStringArray = notes_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    var start: int = -1
+    for i in range(lines.size()):
+        if lines[i].strip_edges().begins_with("#") and RVW_EXCEPTION_HEADING in lines[i]:
+            start = i
+            break
+    if start < 0:
+        return notes_text
+    var kept: PackedStringArray = PackedStringArray()
+    for i in range(start + 1, lines.size()):
+        if lines[i].strip_edges().begins_with("#"):
+            break
+        kept.append(lines[i])
+    return "\n".join(kept)
+
+
+## Reads the reviewer-count exception table. Returns {sample_id: approved count} for complete, unambiguous rows
+## only. Partial rows are EXCEPTION_INCOMPLETE. Unknown samples, different puzzle terms, a count outside 1 to 2
+## and repeated sample ids are EXCEPTION_AMBIGUOUS. Nothing is ever approved by default.
+func _rvw_read_exceptions(notes_text: String, by_id: Dictionary, sink: Dictionary) -> Dictionary:
+    var approved: Dictionary = {}
+    var table: Dictionary = _rel_parse_table(_rvw_notes_section(notes_text), RVW_EXCEPTION_COLUMNS)
+    if not table["found"]:
+        return approved
+    for line_problem in table["malformed"]:
+        _rvw_push(sink, RVW_EXCEPTION_INCOMPLETE, "", "", "exception row", "partial exception row: %s" % str(line_problem))
+    var occurrences: Dictionary = {}
+    for row in table["rows"]:
+        occurrences[row["sample_id"]] = int(occurrences.get(row["sample_id"], 0)) + 1
+    for row in table["rows"]:
+        var sample_id: String = row["sample_id"]
+        var blank: PackedStringArray = PackedStringArray()
+        for column in RVW_EXCEPTION_COLUMNS:
+            if (row[column] as String).is_empty():
+                blank.append(column)
+        var complete: bool = true
+        if not blank.is_empty():
+            complete = false
+            _rvw_push(sink, RVW_EXCEPTION_INCOMPLETE, sample_id, "", ", ".join(blank), "the exception row has a blank cell, so it is not an approval")
+        elif _rvw_normalize(row["approval_reference"]) == REL_NOT_ASSIGNED:
+            complete = false
+            _rvw_push(sink, RVW_EXCEPTION_INCOMPLETE, sample_id, "", "approval_reference", "the approval reference is 'not assigned', so it is not an approval")
+        if not sample_id.is_empty():
+            if not by_id.has(sample_id):
+                complete = false
+                _rvw_push(sink, RVW_EXCEPTION_AMBIGUOUS, sample_id, "", "sample_id", "the exception names no sample in the sample table")
+            elif not (row["puzzle_terms"] as String).is_empty() and _rvw_normalize(row["puzzle_terms"]) != _rvw_normalize(by_id[sample_id]["puzzle_terms"]):
+                complete = false
+                _rvw_push(sink, RVW_EXCEPTION_AMBIGUOUS, sample_id, "", "puzzle_terms", "the exception names different puzzle terms than the sample")
+            if int(occurrences[sample_id]) > 1:
+                complete = false
+                _rvw_push(sink, RVW_EXCEPTION_AMBIGUOUS, sample_id, "", "sample_id", "the sample has more than one exception row")
+        var count_text: String = row["approved_reviewer_count"]
+        if not count_text.is_empty() and not RVW_EXCEPTION_COUNTS.has(count_text):
+            complete = false
+            _rvw_push(sink, RVW_EXCEPTION_AMBIGUOUS, sample_id, "", "approved_reviewer_count", "the approved reviewer count must be 1 or 2, not '%s'" % count_text)
+        if complete:
+            approved[sample_id] = count_text.to_int()
+    return approved
+
+
+## Parses `[a, b, c]` strictly: brackets, base-10 integers separated by ", ", no empty item.
+## Returns {"ok": bool, "values": Array}.
+func _rvw_parse_terms(text: String) -> Dictionary:
+    var values: Array = []
+    if text.length() < 3 or not text.begins_with("[") or not text.ends_with("]"):
+        return {"ok": false, "values": values}
+    for part in text.substr(1, text.length() - 2).split(", ", true):
+        if part != part.strip_edges() or not part.is_valid_int():
+            return {"ok": false, "values": []}
+        values.append(part.to_int())
+    return {"ok": true, "values": values}
+
+
+## Parses `<rule id> key=integer ...` strictly (single spaces, no repeated key).
+## Returns {"ok": bool, "id": String, "params": Dictionary}.
+func _rvw_parse_rule(text: String) -> Dictionary:
+    var failed: Dictionary = {"ok": false, "id": "", "params": {}}
+    var tokens: PackedStringArray = text.split(" ", true)
+    if text.is_empty() or tokens[0].is_empty() or "=" in tokens[0]:
+        return failed
+    var params: Dictionary = {}
+    for i in range(1, tokens.size()):
+        var pair: PackedStringArray = tokens[i].split("=", true)
+        if pair.size() != 2 or pair[0].is_empty() or not pair[1].is_valid_int() or params.has(pair[0]):
+            return failed
+        params[pair[0]] = pair[1].to_int()
+    return {"ok": true, "id": tokens[0], "params": params}
+
+
+func _rvw_same_ints(first: Array, second: Array) -> bool:
+    if first.size() != second.size():
+        return false
+    for i in range(first.size()):
+        if int(first[i]) != int(second[i]):
+            return false
+    return true
+
+
+func _rvw_same_rule(parsed: Dictionary, rule: Dictionary) -> bool:
+    if parsed["id"] != str(rule.get("id", "")):
+        return false
+    var params: Dictionary = parsed["params"]
+    var expected_keys: int = 0
+    for key in rule:
+        if key == "id":
+            continue
+        expected_keys += 1
+        if not params.has(key) or int(params[key]) != int(rule[key]):
+            return false
+    return params.size() == expected_keys
+
+
+## Checks one sample table row: fields, BANK comparison, selection reason, summary, count. Errors go to the sink.
+func _rvw_check_sample_row(row: Dictionary, context: Dictionary, sink: Dictionary) -> void:
+    var sample_id: String = row["id"]
+    for column in RVW_SAMPLE_REQUIRED_CELLS:
+        if (row[column] as String).is_empty():
+            _rvw_push(sink, RVW_FIELD_MISSING, sample_id, "", column, "the %s cell is blank" % column)
+    var seen: Dictionary = context["seen"]
+    if not sample_id.is_empty() and seen.has(sample_id):
+        _rvw_push(sink, RVW_SAMPLE_ID_DUPLICATE, sample_id, "", "id", "the sample id appears in more than one row")
+        return
+    seen[sample_id] = true
+    # A blank author is already FIELD_MISSING above. Only a non-blank placeholder is AUTHOR_IDENTITY_INVALID.
+    if not _rvw_normalize(row["author"]).is_empty() and not _rvw_author_valid(row["author"]):
+        _rvw_push(sink, RVW_AUTHOR_IDENTITY_INVALID, sample_id, "", "author", "the author '%s' is a placeholder, so no reviewer can be shown to be independent" % row["author"].strip_edges())
+    var puzzle: Dictionary = _rvw_resolve(row, context["bank"], sink)
+    _rvw_check_puzzle_fields(row, puzzle, sink)
+    var reasons: Dictionary = context["reasons"]
+    if (context["derived"] as Dictionary)["ok"] and not sample_id.is_empty():
+        if not reasons.has(sample_id):
+            _rvw_push(sink, RVW_SAMPLE_SELECTION_MISMATCH, sample_id, "", "id", "this puzzle is not in the sample the documented selection order gives")
+        elif not (row["sample_reason"] as String).is_empty() and reasons[sample_id] != row["sample_reason"]:
+            _rvw_push(sink, RVW_SAMPLE_SELECTION_MISMATCH, sample_id, "", "sample_reason", "sample_reason is '%s', the selection order gives '%s'" % [row["sample_reason"], reasons[sample_id]])
+    var status: String = row["review_status"]
+    if not status.is_empty() and status != RVW_STATUS_REVIEWED and status != RVW_STATUS_NOT_REVIEWED:
+        _rvw_push(sink, RVW_FIELD_MALFORMED, sample_id, "", "review_status", "review_status is '%s', expected reviewed or not_reviewed" % status)
+    _rvw_check_reviewers(row, context, sink)
+
+
+## Resolves a row to its BANK puzzle by level and index. Returns {} when it cannot be resolved.
+func _rvw_resolve(row: Dictionary, bank: Dictionary, sink: Dictionary) -> Dictionary:
+    var sample_id: String = row["id"]
+    var level: String = row["level"]
+    var index_text: String = row["index"]
+    if level.is_empty() or index_text.is_empty():
+        return {}
+    if not index_text.is_valid_int():
+        _rvw_push(sink, RVW_FIELD_MALFORMED, sample_id, "", "index", "index '%s' is not a base-10 integer" % index_text)
+        return {}
+    var puzzles: Array = bank.get(level, [])
+    var index: int = index_text.to_int()
+    if index < 0 or index >= puzzles.size():
+        _rvw_push(sink, RVW_SAMPLE_NOT_IN_BANK, sample_id, "", "level", "BANK has no puzzle %s at index %d" % [level, index])
+        return {}
+    if not sample_id.is_empty() and sample_id != "%s-%02d" % [level, index]:
+        _rvw_push(sink, RVW_SAMPLE_ID_MISMATCH, sample_id, "", "id", "the id should be %s-%02d for this level and index" % [level, index])
+    return puzzles[index]
+
+
+## Compares puzzle_terms, rule, answer and d with the resolved puzzle (when there is one) with strict parsers.
+func _rvw_check_puzzle_fields(row: Dictionary, puzzle: Dictionary, sink: Dictionary) -> void:
+    var sample_id: String = row["id"]
+    var resolved: bool = not puzzle.is_empty()
+    var terms_text: String = row["puzzle_terms"]
+    if not terms_text.is_empty():
+        var terms: Dictionary = _rvw_parse_terms(terms_text)
+        if not terms["ok"]:
+            _rvw_push(sink, RVW_FIELD_MALFORMED, sample_id, "", "puzzle_terms", "puzzle_terms '%s' is not [a, b, c] with base-10 integers" % terms_text)
+        elif resolved and not _rvw_same_ints(terms["values"], puzzle["terms"]):
+            _rvw_push(sink, RVW_TERMS_STALE, sample_id, "", "puzzle_terms", "puzzle_terms '%s' differs from BANK %s" % [terms_text, str(puzzle["terms"])])
+    var rule_text: String = row["rule"]
+    if not rule_text.is_empty():
+        var rule: Dictionary = _rvw_parse_rule(rule_text)
+        if not rule["ok"]:
+            _rvw_push(sink, RVW_FIELD_MALFORMED, sample_id, "", "rule", "rule '%s' is not a rule id and key=integer pairs" % rule_text)
+        elif resolved and not _rvw_same_rule(rule, puzzle["rule"]):
+            _rvw_push(sink, RVW_RULE_STALE, sample_id, "", "rule", "rule '%s' differs from BANK %s" % [rule_text, str(puzzle["rule"])])
+    _rvw_check_integer(row, "answer", puzzle, "a", RVW_ANSWER_STALE, sink)
+    _rvw_check_integer(row, "d", puzzle, "d", RVW_D_STALE, sink)
+
+
+func _rvw_check_integer(row: Dictionary, column: String, puzzle: Dictionary, key: String, stale_code: String, sink: Dictionary) -> void:
+    var text: String = row[column]
+    if text.is_empty():
+        return
+    if not text.is_valid_int():
+        _rvw_push(sink, RVW_FIELD_MALFORMED, row["id"], "", column, "%s '%s' is not a base-10 integer" % [column, text])
+    elif not puzzle.is_empty() and text.to_int() != int(puzzle[key]):
+        _rvw_push(sink, stale_code, row["id"], "", column, "%s %s differs from BANK %d" % [column, text, int(puzzle[key])])
+
+
+## Compares the summary with the Reviews table and checks the valid reviewer count against the requirement.
+func _rvw_check_reviewers(row: Dictionary, context: Dictionary, sink: Dictionary) -> void:
+    var sample_id: String = row["id"]
+    var summary: Dictionary = _rvw_read_summary(sample_id, row["reviewers"], sink)
+    var reviews: Dictionary = context["reviews"]
+    var all_names: Dictionary = (reviews["all"] as Dictionary).get(sample_id, {})
+    for normalized in summary:
+        if not all_names.has(normalized):
+            _rvw_push(sink, RVW_SUMMARY_REVIEWER_WITHOUT_REVIEW, sample_id, summary[normalized], "reviewers", "the summary lists a reviewer with no review row")
+    # Independence cannot be shown against an unknown author, so no reviewer is verified then (task 6.17).
+    var author_valid: bool = _rvw_author_valid(row["author"])
+    var valid_count: int = ((reviews["valid"] as Dictionary).get(sample_id, {}) as Dictionary).size() if author_valid else 0
+    var approved: Dictionary = context["approved"]
+    var required: int = int(approved.get(sample_id, RVW_MIN_REVIEWERS))
+    if valid_count < required:
+        var source: String = "approved exception" if approved.has(sample_id) else "requirement"
+        var reason: String = "" if author_valid else " (the author identity is not valid, so none is verified)"
+        _rvw_push(sink, RVW_REVIEWER_COUNT_SHORT, sample_id, "", "reviewer", "%d valid independent reviewer(s)%s, the %s needs %d" % [valid_count, reason, source, required])
+
+
+func _rvw_reason_map(derived: Dictionary) -> Dictionary:
+    var reasons: Dictionary = {}
+    for entry in derived["entries"]:
+        reasons[entry["id"]] = entry["reason"]
+    return reasons
+
+
+## Reports the derived ids that the sample table lacks, or the reason the derivation failed.
+func _rvw_check_selection_set(context: Dictionary, sink: Dictionary) -> void:
+    var derived: Dictionary = context["derived"]
+    if not derived["ok"]:
+        _rvw_push(sink, RVW_SAMPLE_SELECTION_MISMATCH, "", "", "id", "the selection order cannot be derived from BANK: %s" % derived["reason"])
+        return
+    for entry in derived["entries"]:
+        if not (context["by_id"] as Dictionary).has(entry["id"]):
+            _rvw_push(sink, RVW_SAMPLE_SELECTION_MISMATCH, entry["id"], "", "id", "the sample table lacks this puzzle the documented selection order gives")
+
+
+## A sample is supported when no other error is reported for it. review_status must then be reviewed, and
+## not_reviewed otherwise. The status is only validated, never changed.
+func _rvw_check_status(by_id: Dictionary, counts: Dictionary, sink: Dictionary) -> void:
+    for sample_id in by_id:
+        var status: String = by_id[sample_id]["review_status"]
+        var other_errors: int = int(counts.get(sample_id, 0))
+        if status == RVW_STATUS_REVIEWED and other_errors > 0:
+            _rvw_push(sink, RVW_STATUS_REVIEWED_INVALID, sample_id, "", "review_status", "marked reviewed, but %d other error(s) are reported for this sample" % other_errors)
+        elif status == RVW_STATUS_NOT_REVIEWED and other_errors == 0:
+            _rvw_push(sink, RVW_STATUS_NOT_REVIEWED_COMPLETE, sample_id, "", "review_status", "marked not_reviewed, but its Reviews rows meet every rule")
+
+
+## Re-derives the expected sample from the bank alone, with the three steps of design.md "Selection order"
+## and no other algorithm. Returns {"ok": bool, "reason": String, "entries": [{id, level, index, reason}]}.
+## Reads only d, the rule id and the level arrays of the bank, and never uses the sample document.
+func _rvw_derive_sample(bank: Dictionary) -> Dictionary:
+    var entries: Array = []
+    var taken: Dictionary = {}
+    var counts: Dictionary = {}
+    for level in PuzzleBank.LEVELS:
+        taken[level] = {}
+        counts[level] = 0
+        var size: int = (bank.get(level, []) as Array).size()
+        if size <= RVW_RANDOM_MAX_INDEX:
+            return {"ok": false, "reason": "level %s has %d puzzles, needs more than %d" % [level, size, RVW_RANDOM_MAX_INDEX], "entries": []}
+    for level in PuzzleBank.LEVELS:
+        var puzzles: Array = bank[level]
+        var low: int = 0
+        var high: int = 0
+        for i in range(puzzles.size()):
+            if int(puzzles[i]["d"]) < int(puzzles[low]["d"]):
+                low = i
+            if int(puzzles[i]["d"]) > int(puzzles[high]["d"]):
+                high = i
+        _rvw_take(entries, taken, counts, level, low, RVW_REASON_LOWEST)
+        _rvw_take(entries, taken, counts, level, high, RVW_REASON_HIGHEST)
+    for rule_id in RVW_RULE_ORDER:
+        if _rvw_rule_sampled(bank, taken, rule_id):
+            continue
+        var best_level: String = ""
+        for level in PuzzleBank.LEVELS:
+            if int(counts[level]) >= RVW_SAMPLE_PER_LEVEL or _rvw_first_unsampled(bank[level], taken[level], rule_id) < 0:
+                continue
+            if best_level.is_empty() or int(counts[level]) < int(counts[best_level]):
+                best_level = level
+        if best_level.is_empty():
+            return {"ok": false, "reason": "rule coverage found no level with fewer than %d sampled rows and an unsampled puzzle with rule id '%s'" % [RVW_SAMPLE_PER_LEVEL, rule_id], "entries": []}
+        _rvw_take(entries, taken, counts, best_level, _rvw_first_unsampled(bank[best_level], taken[best_level], rule_id), RVW_REASON_RULE)
+    var position: int = 0
+    for level in PuzzleBank.LEVELS:
+        var generator: RandomNumberGenerator = RandomNumberGenerator.new()
+        generator.seed = RVW_SEED_BASE + position
+        var draws: int = 0
+        while int(counts[level]) < RVW_SAMPLE_PER_LEVEL and draws < RVW_MAX_DRAWS:
+            _rvw_take(entries, taken, counts, level, generator.randi_range(0, RVW_RANDOM_MAX_INDEX), RVW_REASON_RANDOM)
+            draws += 1
+        position += 1
+    return {"ok": true, "reason": "", "entries": entries}
+
+
+## Adds a puzzle to the derived sample unless it is already there.
+func _rvw_take(entries: Array, taken: Dictionary, counts: Dictionary, level: String, index: int, reason: String) -> void:
+    if (taken[level] as Dictionary).has(index):
+        return
+    taken[level][index] = true
+    counts[level] = int(counts[level]) + 1
+    entries.append({"id": "%s-%02d" % [level, index], "level": level, "index": index, "reason": reason})
+
+
+func _rvw_rule_id(puzzle: Dictionary) -> String:
+    return str((puzzle.get("rule", {}) as Dictionary).get("id", ""))
+
+
+func _rvw_rule_sampled(bank: Dictionary, taken: Dictionary, rule_id: String) -> bool:
+    for level in taken:
+        for index in taken[level]:
+            if _rvw_rule_id(bank[level][index]) == rule_id:
+                return true
+    return false
+
+
+## Lowest index in a level's puzzles that has the rule id and is not yet sampled, or -1.
+func _rvw_first_unsampled(puzzles: Array, taken_in_level: Dictionary, rule_id: String) -> int:
+    for i in range(puzzles.size()):
+        if not taken_in_level.has(i) and _rvw_rule_id(puzzles[i]) == rule_id:
+            return i
+    return -1
+
+
+## --- Prepared fake records for the review integrity self-tests (never written over the real records) ---
+
+const RVW_FAKE_REVIEWERS: Array[String] = [
+    "Fake Reviewer One", "Fake Reviewer Two", "Fake Reviewer Three", "Fake Reviewer Four",
+    "Fake Reviewer Five", "Fake Reviewer Six", "Fake Reviewer Seven",
+]
+const RVW_FAKE_DATE: String = "2026-01-01"
+const RVW_FAKE_FILE_STEM: String = "afrimind_review_integrity_selftest"
+const RVW_FAKE_APPROVAL: String = "Fake approval, not real"
+const RVW_SWAP_LEVEL: String = "beginner"
+
+
+func _rvw_rule_text(rule: Dictionary) -> String:
+    var parts: PackedStringArray = PackedStringArray([str(rule["id"])])
+    for key in rule:
+        if key != "id":
+            parts.append("%s=%d" % [key, int(rule[key])])
+    return " ".join(parts)
+
+
+func _rvw_fixture_sample(bank: Dictionary, entry: Dictionary, names: Array) -> Dictionary:
+    var puzzle: Dictionary = bank[entry["level"]][int(entry["index"])]
+    return {
+        "id": entry["id"], "level": entry["level"], "index": str(entry["index"]),
+        "puzzle_terms": str(puzzle["terms"]), "question_shown": str(puzzle["q"]), "answer": str(puzzle["a"]),
+        "rule": _rvw_rule_text(puzzle["rule"]), "d": str(puzzle["d"]), "rubric_rating": str(puzzle["d"]),
+        "sample_reason": entry["reason"], "author": REL_FAKE_AUTHOR, "alt_interpretations": "none",
+        "reviewers": "; ".join(PackedStringArray(names)), "review_status": RVW_STATUS_REVIEWED,
+    }
+
+
+func _rvw_fixture_review(sample_id: String, reviewer_name: String) -> Dictionary:
+    return {
+        "sample_id": sample_id, "reviewer": reviewer_name, "math_confidence": "medium", "solving_time_seconds": "30",
+        "wrong_attempts": "0", "verdict": "appropriate", "order_comment": "fine", "comments": "", "review_date": RVW_FAKE_DATE,
+    }
+
+
+## A complete fake record: the derived sample, each puzzle reviewed by `reviewer_count` fake reviewers who are
+## not the author, every status `reviewed`, and no exception rows.
+func _rvw_fixture(bank: Dictionary, reviewer_count: int = RVW_MIN_REVIEWERS) -> Dictionary:
+    var names: Array = []
+    for i in range(reviewer_count):
+        names.append(RVW_FAKE_REVIEWERS[i])
+    var samples: Array = []
+    var reviews: Array = []
+    for entry in _rvw_derive_sample(bank)["entries"]:
+        samples.append(_rvw_fixture_sample(bank, entry, names))
+        for reviewer_name in names:
+            reviews.append(_rvw_fixture_review(entry["id"], reviewer_name))
+    return {"samples": samples, "reviews": reviews, "exceptions": []}
+
+
+func _rvw_sample_at(fx: Dictionary, sample_id: String) -> Dictionary:
+    for row in fx["samples"]:
+        if row["id"] == sample_id:
+            return row
+    return {}
+
+
+func _rvw_sample_id(fx: Dictionary, position: int) -> String:
+    return fx["samples"][position]["id"]
+
+
+func _rvw_edit(fx: Dictionary, sample_id: String, column: String, value: String) -> void:
+    var row: Dictionary = _rvw_sample_at(fx, sample_id)
+    row[column] = value
+
+
+func _rvw_add_review(fx: Dictionary, sample_id: String, reviewer_name: String) -> void:
+    (fx["reviews"] as Array).append(_rvw_fixture_review(sample_id, reviewer_name))
+
+
+## Replaces the review rows of one sample and sets its summary to the same names, in that order.
+func _rvw_set_reviewers(fx: Dictionary, sample_id: String, names: Array) -> void:
+    var kept: Array = []
+    for review in fx["reviews"]:
+        if review["sample_id"] != sample_id:
+            kept.append(review)
+    for reviewer_name in names:
+        kept.append(_rvw_fixture_review(sample_id, str(reviewer_name)))
+    fx["reviews"] = kept
+    _rvw_edit(fx, sample_id, "reviewers", "; ".join(PackedStringArray(names)))
+
+
+func _rvw_drop_sample(fx: Dictionary, sample_id: String) -> void:
+    var samples: Array = []
+    for row in fx["samples"]:
+        if row["id"] != sample_id:
+            samples.append(row)
+    fx["samples"] = samples
+    var reviews: Array = []
+    for review in fx["reviews"]:
+        if review["sample_id"] != sample_id:
+            reviews.append(review)
+    fx["reviews"] = reviews
+
+
+## Points a sample row (and its review rows) at another BANK puzzle, so the sample set differs.
+func _rvw_swap_sample(fx: Dictionary, bank: Dictionary, old_id: String, level: String, index: int) -> void:
+    var puzzle: Dictionary = bank[level][index]
+    var new_id: String = "%s-%02d" % [level, index]
+    var row: Dictionary = _rvw_sample_at(fx, old_id)
+    row["id"] = new_id
+    row["level"] = level
+    row["index"] = str(index)
+    row["puzzle_terms"] = str(puzzle["terms"])
+    row["answer"] = str(puzzle["a"])
+    row["rule"] = _rvw_rule_text(puzzle["rule"])
+    row["d"] = str(puzzle["d"])
+    for review in fx["reviews"]:
+        if review["sample_id"] == old_id:
+            review["sample_id"] = new_id
+
+
+func _rvw_exception_row(fx: Dictionary, sample_id: String, approved_count: String) -> Dictionary:
+    return {
+        "sample_id": sample_id, "puzzle_terms": (_rvw_sample_at(fx, sample_id) as Dictionary)["puzzle_terms"],
+        "approved_reviewer_count": approved_count, "reason": "Fake reason, only two reviewers", "approval_reference": RVW_FAKE_APPROVAL,
+    }
+
+
+func _rvw_record_text(fx: Dictionary, line_end: String = "\n") -> String:
+    return _rel_render(REL_FAKE_DIFFICULTY_COLUMNS, fx["samples"], line_end) + line_end + _rel_render(RVW_REVIEW_COLUMNS, fx["reviews"], line_end)
+
+
+## Notes text: a decoy exception table with a complete approval row under another heading, then the real
+## section (the table under the exceptions heading), then a later section.
+func _rvw_notes_text(fx: Dictionary, line_end: String = "\n") -> String:
+    var header: Dictionary = {}
+    for column in RVW_EXCEPTION_COLUMNS:
+        header[column] = column
+    var decoy: Dictionary = _rvw_exception_row(fx, _rvw_sample_id(fx, 0), "2")
+    var lines: Array[String] = [
+        "# Notes", "", "### Some other section", "", _rel_row_line(RVW_EXCEPTION_COLUMNS, header),
+        "|" + "---|".repeat(RVW_EXCEPTION_COLUMNS.size()), _rel_row_line(RVW_EXCEPTION_COLUMNS, decoy), "",
+        "### " + RVW_EXCEPTION_HEADING, "", _rel_row_line(RVW_EXCEPTION_COLUMNS, header),
+        "|" + "---|".repeat(RVW_EXCEPTION_COLUMNS.size()),
+    ]
+    for row in fx["exceptions"]:
+        lines.append(_rel_row_line(RVW_EXCEPTION_COLUMNS, row))
+    lines.append_array(["", "### Next section", "", "Closing prose.", ""])
+    return line_end.join(PackedStringArray(lines))
+
+
+func _rvw_codes(errors: Array) -> Array[String]:
+    var codes: Array[String] = []
+    for error in errors:
+        codes.append(error["code"])
+    return codes
+
+
+func _rvw_describe_all(errors: Array) -> String:
+    var parts: PackedStringArray = PackedStringArray()
+    for error in errors:
+        parts.append(_rvw_describe(error))
+    return " | ".join(parts)
+
+
+## Asserts that exactly the expected codes were reported (as a sorted list, so a repeated code counts).
+func _rvw_assert_codes(label: String, errors: Array, expected: Array) -> void:
+    var actual: Array[String] = _rvw_codes(errors)
+    var wanted: Array[String] = []
+    for code in expected:
+        wanted.append(str(code))
+    actual.sort()
+    wanted.sort()
+    check("Review integrity self-test: %s" % label, actual == wanted, "codes %s, expected %s: %s" % [str(actual), str(wanted), _rvw_describe_all(errors)])
+
+
+func _rvw_expect(label: String, fx: Dictionary, bank: Dictionary, expected: Array) -> Array:
+    var errors: Array = _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), bank)
+    _rvw_assert_codes(label, errors, expected)
+    return errors
+
+
+## Asserts that an error with this code names the sample, the reviewer and the field.
+func _rvw_assert_named(label: String, errors: Array, code: String, sample_id: String, reviewer_name: String, field: String) -> void:
+    var found: bool = false
+    for error in errors:
+        if error["code"] == code and error["sample_id"] == sample_id and error["reviewer"] == reviewer_name and error["field"] == field:
+            found = true
+    check("Review integrity self-test: %s names the sample, reviewer and field" % label, found, _rvw_describe_all(errors))
+
+
+func test_review_integrity() -> void:
+    var bank: Dictionary = PuzzleBank.get_bank()
+    var real_bank_before: String = var_to_str(PuzzleBank.BANK).sha256_text()
+    _rvw_test_code_groups()
+    _rvw_test_derivation(bank)
+    _rvw_test_counts_and_identities(bank)
+    _rvw_test_summary(bank)
+    _rvw_test_exceptions(bank)
+    _rvw_test_bank_comparison(bank)
+    _rvw_test_fields_and_structure(bank)
+    _rvw_test_status(bank)
+    _rvw_test_author_identity(bank)
+    _rvw_test_author_exceptions_and_status(bank)
+    _rvw_test_author_read_only_and_order(bank)
+    _rvw_test_real_authors(bank)
+    _rvw_test_selection(bank)
+    _rvw_test_order_and_read_only(bank)
+    _rvw_test_files_and_real_records(bank)
+    check("Review integrity self-test: the real BANK constant is unchanged by every case", var_to_str(PuzzleBank.BANK).sha256_text() == real_bank_before)
+
+
+func _rvw_test_code_groups() -> void:
+    var seen: Dictionary = {}
+    var duplicated: Array[String] = []
+    for entry in RVW_CHECKS:
+        for code in entry["codes"]:
+            if seen.has(code):
+                duplicated.append(code)
+            seen[code] = true
+    check("Review integrity self-test: every error code belongs to exactly one named check (24 codes)", seen.size() == 24 and duplicated.is_empty(), "%d codes, repeated %s" % [seen.size(), str(duplicated)])
+    var fx: Dictionary = _rvw_fixture(PuzzleBank.get_bank())
+    _rvw_edit(fx, _rvw_sample_id(fx, 0), "review_status", RVW_STATUS_NOT_REVIEWED)
+    var results: Array = _rvw_group_results(_rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), PuzzleBank.get_bank()))
+    var failed: Array[String] = _rel_failed_names(results)
+    var wanted: Array[String] = []
+    wanted.append(RVW_CHECKS[7]["name"])
+    check("Review integrity self-test: one named check fails for one status error, one result per check", results.size() == RVW_CHECKS.size() and failed == wanted, str(failed))
+
+
+func _rvw_test_derivation(bank: Dictionary) -> void:
+    var first: Dictionary = _rvw_derive_sample(bank)
+    var second: Dictionary = _rvw_derive_sample(bank.duplicate(true))
+    check("Review integrity self-test: derivation succeeds with 25 distinct ids", first["ok"] and (first["entries"] as Array).size() == 25 and _rvw_reason_map(first).size() == 25)
+    check("Review integrity self-test: seeded fill is deterministic (two derivations are identical)", var_to_str(first) == var_to_str(second))
+    var per_level: Dictionary = {}
+    for entry in first["entries"]:
+        per_level[entry["level"]] = int(per_level.get(entry["level"], 0)) + 1
+    var five_each: bool = true
+    for level in PuzzleBank.LEVELS:
+        five_each = five_each and int(per_level.get(level, 0)) == RVW_SAMPLE_PER_LEVEL
+    check("Review integrity self-test: derivation gives 5 rows in every level", five_each, str(per_level))
+    var before: String = var_to_str(bank).sha256_text()
+    _rvw_derive_sample(bank)
+    check("Review integrity self-test: derivation does not change the bank it reads", var_to_str(bank).sha256_text() == before)
+    var broken: Dictionary = bank.duplicate(true)
+    for level in PuzzleBank.LEVELS:
+        for puzzle in broken[level]:
+            if puzzle["rule"]["id"] == "cube":
+                puzzle["rule"]["id"] = "square"
+    var failure: Dictionary = _rvw_derive_sample(broken)
+    check("Review integrity self-test: a rule id no level uses makes the derivation fail with a reason", not failure["ok"] and "cube" in str(failure["reason"]), str(failure["reason"]))
+    var fx: Dictionary = _rvw_fixture(bank)
+    var errors: Array = _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), broken)
+    var reported: bool = false
+    for error in errors:
+        if error["code"] == RVW_SAMPLE_SELECTION_MISMATCH and error["sample_id"] == "" and "cube" in str(error["message"]):
+            reported = true
+    check("Review integrity self-test: a failed derivation is reported as SAMPLE_SELECTION_MISMATCH with its reason", reported, _rvw_describe_all(errors))
+
+
+func _rvw_test_counts_and_identities(bank: Dictionary) -> void:
+    var none: Array = []
+    for count in [3, 4, 5, 7]:
+        _rvw_expect("%d valid reviewers on every sample pass" % count, _rvw_fixture(bank, count), bank, none)
+    var fx: Dictionary = _rvw_fixture(bank)
+    var sample_id: String = _rvw_sample_id(fx, 0)
+    var other_id: String = _rvw_sample_id(fx, 1)
+    # Duplicate identities.
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_add_review(fx, sample_id, "FAKE REVIEWER ONE")
+    var errors: Array = _rvw_expect("reviewer repeated with other capital letters is one duplicate", fx, bank, [RVW_REVIEWER_DUPLICATE])
+    _rvw_assert_named("a repeated reviewer", errors, RVW_REVIEWER_DUPLICATE, sample_id, "FAKE REVIEWER ONE", "reviewer")
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_add_review(fx, sample_id, RVW_FAKE_REVIEWERS[0])
+    _rvw_expect("an exact duplicate review row is a duplicate", fx, bank, [RVW_REVIEWER_DUPLICATE])
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "reviewers", "  fake reviewer two ;FAKE REVIEWER ONE;   fake reviewer three ")
+    _rvw_expect("summary names in another order, case and spacing still match the Reviews table", fx, bank, none)
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_add_review(fx, sample_id, "Fake  Reviewer One")
+    _rvw_expect("internal whitespace is kept, so 'Fake  Reviewer One' is another identity missing from the summary", fx, bank, [RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY])
+    # Invalid identities as review rows (4 other valid reviewers keep the count at 3).
+    var invalid_names: Array = ["   ", "not assigned", "Not Assigned", "not recorded"]
+    var invalid_codes: Array = [RVW_REVIEWER_BLANK, RVW_REVIEWER_NOT_ASSIGNED, RVW_REVIEWER_NOT_ASSIGNED, RVW_REVIEWER_NOT_RECORDED]
+    for i in range(invalid_names.size()):
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+        _rvw_add_review(fx, sample_id, invalid_names[i])
+        _rvw_expect("review row with reviewer '%s' reports only %s" % [invalid_names[i], invalid_codes[i]], fx, bank, [invalid_codes[i]])
+    # Invalid identities only in the summary.
+    var summaries: Array = [
+        "Fake Reviewer One; Fake Reviewer Two; Fake Reviewer Three; not recorded",
+        "Fake Reviewer One; Fake Reviewer Two; Fake Reviewer Three; not assigned",
+        "Fake Reviewer One; Fake Reviewer Two; Fake Reviewer Three;",
+        "Fake Reviewer One; Fake Reviewer Two; Fake Reviewer Three; Fake reviewer three",
+    ]
+    var summary_codes: Array = [RVW_REVIEWER_NOT_RECORDED, RVW_REVIEWER_NOT_ASSIGNED, RVW_REVIEWER_BLANK, RVW_REVIEWER_DUPLICATE]
+    for i in range(summaries.size()):
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+        _rvw_edit(fx, sample_id, "reviewers", summaries[i])
+        _rvw_expect("summary '%s' reports only %s" % [summaries[i], summary_codes[i]], fx, bank, [summary_codes[i]])
+    # Author as reviewer, read from the sample row.
+    fx = _rvw_fixture(bank)
+    _rvw_set_reviewers(fx, sample_id, [RVW_FAKE_REVIEWERS[0], RVW_FAKE_REVIEWERS[1], RVW_FAKE_REVIEWERS[2], "FAKE AUTHOR"])
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    errors = _rvw_expect("author among 4 reviewers (other capital letters) reports only REVIEWER_IS_AUTHOR", fx, bank, [RVW_REVIEWER_IS_AUTHOR])
+    _rvw_assert_named("the author as reviewer", errors, RVW_REVIEWER_IS_AUTHOR, sample_id, "FAKE AUTHOR", "reviewer")
+    fx = _rvw_fixture(bank)
+    _rvw_set_reviewers(fx, sample_id, [RVW_FAKE_REVIEWERS[0], RVW_FAKE_REVIEWERS[1], REL_FAKE_AUTHOR])
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_expect("the author does not count, so 2 other reviewers are short", fx, bank, [RVW_REVIEWER_IS_AUTHOR, RVW_REVIEWER_COUNT_SHORT])
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, other_id, "author", "Other Author")
+    _rvw_set_reviewers(fx, sample_id, [RVW_FAKE_REVIEWERS[0], RVW_FAKE_REVIEWERS[1], RVW_FAKE_REVIEWERS[2], "Other Author"])
+    _rvw_expect("a reviewer with the same name as the author of another sample is accepted", fx, bank, none)
+    _rvw_set_reviewers(fx, other_id, [RVW_FAKE_REVIEWERS[0], RVW_FAKE_REVIEWERS[1], RVW_FAKE_REVIEWERS[2], "other author"])
+    _rvw_edit(fx, other_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    errors = _rvw_expect("the author of that row is rejected as its reviewer", fx, bank, [RVW_REVIEWER_IS_AUTHOR])
+    _rvw_assert_named("the author read from that row", errors, RVW_REVIEWER_IS_AUTHOR, other_id, "other author", "reviewer")
+
+
+func _rvw_test_summary(bank: Dictionary) -> void:
+    var fx: Dictionary = _rvw_fixture(bank)
+    var sample_id: String = _rvw_sample_id(fx, 0)
+    var errors: Array = []
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_edit(fx, sample_id, "reviewers", "Fake Reviewer One; Fake Reviewer Two")
+    errors = _rvw_expect("a reviewer only in the Reviews table is not in the summary", fx, bank, [RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY])
+    _rvw_assert_named("a reviewer missing from the summary", errors, RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY, sample_id, RVW_FAKE_REVIEWERS[2], "reviewers")
+    _rvw_edit(fx, sample_id, "reviewers", "Fake Reviewer One; Fake Reviewer Two; Fake Reviewer Three; Ghost Reviewer")
+    errors = _rvw_expect("a reviewer only in the summary has no review row", fx, bank, [RVW_SUMMARY_REVIEWER_WITHOUT_REVIEW])
+    _rvw_assert_named("a summary reviewer without a review", errors, RVW_SUMMARY_REVIEWER_WITHOUT_REVIEW, sample_id, "Ghost Reviewer", "reviewers")
+    _rvw_edit(fx, sample_id, "reviewers", "Fake Reviewer One, Fake Reviewer Two, Fake Reviewer Three")
+    _rvw_expect("a comma-separated summary is one identity, so it is rejected", fx, bank, [RVW_SUMMARY_REVIEWER_WITHOUT_REVIEW, RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY, RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY, RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY])
+    for claim in ["not assigned", ""]:
+        _rvw_edit(fx, sample_id, "reviewers", claim)
+        _rvw_expect("summary '%s' with 3 review rows claims no reviewer, so the rows are not in the summary" % claim, fx, bank, [RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY, RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY, RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY])
+    _rvw_set_reviewers(fx, sample_id, [])
+    _rvw_edit(fx, sample_id, "reviewers", "not assigned")
+    _rvw_expect("no review rows and summary 'not assigned' is only a count shortfall (the blank record state)", fx, bank, [RVW_REVIEWER_COUNT_SHORT])
+    _rvw_edit(fx, sample_id, "reviewers", "")
+    _rvw_expect("no review rows and an empty summary is only a count shortfall", fx, bank, [RVW_REVIEWER_COUNT_SHORT])
+
+
+func _rvw_test_exceptions(bank: Dictionary) -> void:
+    var none: Array = []
+    var fx: Dictionary = _rvw_fixture(bank)
+    var sample_id: String = _rvw_sample_id(fx, 0)
+    var other_id: String = _rvw_sample_id(fx, 1)
+    var two: Array = [RVW_FAKE_REVIEWERS[0], RVW_FAKE_REVIEWERS[1]]
+    _rvw_set_reviewers(fx, sample_id, two)
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    var errors: Array = _rvw_expect("2 reviewers and no exception is an unapproved shortfall", fx, bank, [RVW_REVIEWER_COUNT_SHORT])
+    _rvw_assert_named("a count shortfall", errors, RVW_REVIEWER_COUNT_SHORT, sample_id, "", "reviewer")
+    # Complete exceptions lower the count for that sample only.
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_REVIEWED)
+    fx["exceptions"] = [_rvw_exception_row(fx, sample_id, "2")]
+    _rvw_expect("2 reviewers with a complete exception for 2 pass", fx, bank, none)
+    _rvw_set_reviewers(fx, sample_id, [RVW_FAKE_REVIEWERS[0]])
+    fx["exceptions"] = [_rvw_exception_row(fx, sample_id, "1")]
+    _rvw_expect("1 reviewer with a complete exception for 1 passes", fx, bank, none)
+    _rvw_set_reviewers(fx, sample_id, two)
+    fx["exceptions"] = [_rvw_exception_row(fx, sample_id, "1")]
+    _rvw_expect("2 reviewers with an exception for 1 pass (actual is at least approved)", fx, bank, none)
+    _rvw_set_reviewers(fx, sample_id, [RVW_FAKE_REVIEWERS[0]])
+    fx["exceptions"] = [_rvw_exception_row(fx, sample_id, "2")]
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_expect("an exception for 2 but only 1 valid reviewer is still short", fx, bank, [RVW_REVIEWER_COUNT_SHORT])
+    _rvw_set_reviewers(fx, sample_id, [RVW_FAKE_REVIEWERS[0], REL_FAKE_AUTHOR])
+    _rvw_expect("an exception for 2 does not count the author, so it is short", fx, bank, [RVW_REVIEWER_IS_AUTHOR, RVW_REVIEWER_COUNT_SHORT])
+    _rvw_set_reviewers(fx, sample_id, two)
+    fx["exceptions"] = [_rvw_exception_row(fx, other_id, "2")]
+    _rvw_expect("an exception for another sample does not lower this sample's count", fx, bank, [RVW_REVIEWER_COUNT_SHORT])
+    # Incomplete and ambiguous exceptions give no approval.
+    for column in ["puzzle_terms", "approved_reviewer_count", "reason", "approval_reference"]:
+        var row: Dictionary = _rvw_exception_row(fx, sample_id, "2")
+        row[column] = ""
+        fx["exceptions"] = [row]
+        _rvw_expect("an exception with a blank %s is incomplete and gives no approval" % column, fx, bank, [RVW_EXCEPTION_INCOMPLETE, RVW_REVIEWER_COUNT_SHORT])
+    var reference_row: Dictionary = _rvw_exception_row(fx, sample_id, "2")
+    reference_row["approval_reference"] = "Not Assigned"
+    fx["exceptions"] = [reference_row]
+    _rvw_expect("an exception whose approval reference is 'not assigned' is incomplete", fx, bank, [RVW_EXCEPTION_INCOMPLETE, RVW_REVIEWER_COUNT_SHORT])
+    var wrong_sample: Dictionary = _rvw_exception_row(fx, sample_id, "2")
+    wrong_sample["sample_id"] = "beginner-99"
+    fx["exceptions"] = [wrong_sample]
+    _rvw_expect("an exception naming a sample that does not exist is ambiguous", fx, bank, [RVW_EXCEPTION_AMBIGUOUS, RVW_REVIEWER_COUNT_SHORT])
+    var wrong_terms: Dictionary = _rvw_exception_row(fx, sample_id, "2")
+    wrong_terms["puzzle_terms"] = (_rvw_sample_at(fx, other_id) as Dictionary)["puzzle_terms"]
+    fx["exceptions"] = [wrong_terms]
+    _rvw_expect("an exception naming different puzzle terms is ambiguous", fx, bank, [RVW_EXCEPTION_AMBIGUOUS, RVW_REVIEWER_COUNT_SHORT])
+    for bad_count in ["0", "3", "two", "1.5"]:
+        fx["exceptions"] = [_rvw_exception_row(fx, sample_id, bad_count)]
+        _rvw_expect("an exception with approved count '%s' is ambiguous" % bad_count, fx, bank, [RVW_EXCEPTION_AMBIGUOUS, RVW_REVIEWER_COUNT_SHORT])
+    fx["exceptions"] = [_rvw_exception_row(fx, sample_id, "2"), _rvw_exception_row(fx, sample_id, "2")]
+    _rvw_expect("two exception rows for one sample are ambiguous and give no approval", fx, bank, [RVW_EXCEPTION_AMBIGUOUS, RVW_EXCEPTION_AMBIGUOUS, RVW_REVIEWER_COUNT_SHORT])
+    fx["exceptions"] = []
+    var partial_notes: String = _rvw_notes_text(fx).replace("|---|---|---|---|---|\n\n### Next section", "|---|---|---|---|---|\n| %s | partial row |\n\n### Next section" % sample_id)
+    var partial: Array = _rvw_validate(_rvw_record_text(fx), partial_notes, bank)
+    var partial_codes: Array[String] = _rvw_codes(partial)
+    check("Review integrity self-test: an exception row with missing cells is EXCEPTION_INCOMPLETE and approves nothing", partial_codes.has(RVW_EXCEPTION_INCOMPLETE) and partial_codes.has(RVW_REVIEWER_COUNT_SHORT), _rvw_describe_all(partial))
+    fx["exceptions"] = []
+    _rvw_expect("a complete-looking approval under another heading is ignored (decoy table), so the shortfall stands", fx, bank, [RVW_REVIEWER_COUNT_SHORT])
+    var no_notes: Array = _rvw_validate(_rvw_record_text(fx), "", bank)
+    check("Review integrity self-test: empty Notes text approves nothing", _rvw_codes(no_notes) == [RVW_REVIEWER_COUNT_SHORT], _rvw_describe_all(no_notes))
+
+
+func _rvw_test_bank_comparison(bank: Dictionary) -> void:
+    var none: Array = []
+    var fx: Dictionary = _rvw_fixture(bank)
+    var sample_id: String = _rvw_sample_id(fx, 0)
+    var alt_id: String = "expert-12"
+    var real_before: String = var_to_str(PuzzleBank.BANK).sha256_text()
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    # Stale values: the BANK copy changes and the record stays as it was.
+    var changed: Dictionary = bank.duplicate(true)
+    changed["beginner"][0]["terms"] = [2, 5, 6, 8]
+    var errors: Array = _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), changed)
+    _rvw_assert_codes("a term altered in a BANK copy is TERMS_STALE only", errors, [RVW_TERMS_STALE])
+    _rvw_assert_named("a stale term", errors, RVW_TERMS_STALE, sample_id, "", "puzzle_terms")
+    changed = bank.duplicate(true)
+    changed["beginner"][0]["terms"] = [2, 4, 6]
+    _rvw_assert_codes("a shorter terms array in a BANK copy is TERMS_STALE only", _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), changed), [RVW_TERMS_STALE])
+    changed = bank.duplicate(true)
+    changed["beginner"][0]["rule"]["n"] = 3
+    errors = _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), changed)
+    _rvw_assert_codes("a rule parameter changed in a BANK copy is RULE_STALE only", errors, [RVW_RULE_STALE])
+    _rvw_assert_named("a stale rule", errors, RVW_RULE_STALE, sample_id, "", "rule")
+    changed = bank.duplicate(true)
+    changed["beginner"][0]["rule"]["id"] = "mul"
+    _rvw_assert_codes("a rule id changed in a BANK copy is RULE_STALE only", _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), changed), [RVW_RULE_STALE])
+    changed = bank.duplicate(true)
+    changed["beginner"][0]["rule"]["extra"] = 1
+    _rvw_assert_codes("a parameter added to the BANK rule (missing in the record) is RULE_STALE only", _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), changed), [RVW_RULE_STALE])
+    changed = bank.duplicate(true)
+    changed["beginner"][0]["a"] = 11
+    errors = _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), changed)
+    _rvw_assert_codes("an answer changed in a BANK copy is ANSWER_STALE only", errors, [RVW_ANSWER_STALE])
+    _rvw_assert_named("a stale answer", errors, RVW_ANSWER_STALE, sample_id, "", "answer")
+    var middle_id: String = "easy-14"
+    changed = bank.duplicate(true)
+    changed["easy"][14]["d"] = int(bank["easy"][14]["d"]) - 1
+    var middle_fx: Dictionary = _rvw_fixture(bank)
+    _rvw_edit(middle_fx, middle_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    errors = _rvw_validate(_rvw_record_text(middle_fx), _rvw_notes_text(middle_fx), changed)
+    _rvw_assert_codes("a d changed in a BANK copy (selection unaffected) is D_STALE only", errors, [RVW_D_STALE])
+    _rvw_assert_named("a stale d", errors, RVW_D_STALE, middle_id, "", "d")
+    # Record values that differ from the BANK.
+    var cases: Array = [
+        ["puzzle_terms", "[4, 2, 6, 8]", RVW_TERMS_STALE, "reordered terms"],
+        ["puzzle_terms", "[2, 4, 6, 9]", RVW_TERMS_STALE, "one altered term"],
+        ["puzzle_terms", "[2, 4, 6, 8, 10]", RVW_TERMS_STALE, "an extra term"],
+        ["rule", "sub n=2", RVW_RULE_STALE, "another rule id"],
+        ["rule", "add n=3", RVW_RULE_STALE, "another parameter value"],
+        ["rule", "add", RVW_RULE_STALE, "a missing parameter"],
+        ["rule", "add n=2 m=1", RVW_RULE_STALE, "an extra parameter"],
+        ["answer", "11", RVW_ANSWER_STALE, "another answer"],
+        ["d", "2", RVW_D_STALE, "another d"],
+    ]
+    for case_row in cases:
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+        _rvw_edit(fx, sample_id, case_row[0], case_row[1])
+        _rvw_expect("record with %s is %s only" % [case_row[3], case_row[2]], fx, bank, [case_row[2]])
+    # alt_add pairs: order of the pairs is not significant, a swapped value is stale.
+    var alt_rule: String = str(_rvw_sample_at(fx, alt_id)["rule"])
+    var swapped: PackedStringArray = alt_rule.split(" ")
+    var pair_swapped: String = "%s %s %s" % [swapped[0], swapped[2], swapped[1]]
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, alt_id, "rule", pair_swapped)
+    _rvw_expect("rule pairs in another order (%s) still match" % pair_swapped, fx, bank, none)
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, alt_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_edit(fx, alt_id, "rule", "alt_add x=20 y=10")
+    _rvw_expect("alt_add x and y exchanged is RULE_STALE", fx, bank, [RVW_RULE_STALE])
+    check("Review integrity self-test: the real BANK constant is unchanged by the stale cases", var_to_str(PuzzleBank.BANK).sha256_text() == real_before)
+
+
+func _rvw_test_fields_and_structure(bank: Dictionary) -> void:
+    var none: Array = []
+    var fx: Dictionary = _rvw_fixture(bank)
+    var sample_id: String = _rvw_sample_id(fx, 0)
+    var malformed: Array = [
+        ["puzzle_terms", "2, 4, 6, 8"], ["puzzle_terms", "[2,4,6,8]"], ["puzzle_terms", "[2, , 6, 8]"],
+        ["puzzle_terms", "[2, x, 6, 8]"], ["puzzle_terms", "[]"], ["rule", "add n=two"], ["rule", "add n=2 n=2"],
+        ["rule", "add  n=2"], ["rule", "n=2"], ["answer", "ten"], ["answer", "10.0"], ["d", "1.5"], ["d", "one"],
+        ["index", "zero"], ["review_status", "done"],
+    ]
+    for case_row in malformed:
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+        _rvw_edit(fx, sample_id, case_row[0], case_row[1])
+        _rvw_expect("%s '%s' is FIELD_MALFORMED only" % [case_row[0], case_row[1]], fx, bank, [RVW_FIELD_MALFORMED])
+    var missing: Array = ["puzzle_terms", "rule", "answer", "d", "level", "index", "sample_reason", "author", "review_status"]
+    for column in missing:
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+        _rvw_edit(fx, sample_id, column, "")
+        var errors: Array = _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), bank)
+        var codes: Array[String] = _rvw_codes(errors)
+        check("Review integrity self-test: a blank %s cell is reported as FIELD_MISSING" % column, codes.has(RVW_FIELD_MISSING), _rvw_describe_all(errors))
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_edit(fx, sample_id, "puzzle_terms", "")
+    _rvw_assert_codes("a blank puzzle_terms is FIELD_MISSING only", _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), bank), [RVW_FIELD_MISSING])
+    # Resolution and ids.
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_edit(fx, sample_id, "level", "gold")
+    _rvw_expect("a level that is not in BANK is SAMPLE_NOT_IN_BANK only", fx, bank, [RVW_SAMPLE_NOT_IN_BANK])
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_edit(fx, sample_id, "index", "99")
+    _rvw_expect("an index outside the level is SAMPLE_NOT_IN_BANK only", fx, bank, [RVW_SAMPLE_NOT_IN_BANK])
+    fx = _rvw_fixture(bank)
+    var misnamed: String = "beginner-0"
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_edit(fx, sample_id, "id", misnamed)
+    for review in fx["reviews"]:
+        if review["sample_id"] == sample_id:
+            review["sample_id"] = misnamed
+    _rvw_expect("an id that is not <level>-<two-digit index> is SAMPLE_ID_MISMATCH (and leaves the selection set)", fx, bank, [RVW_SAMPLE_ID_MISMATCH, RVW_SAMPLE_SELECTION_MISMATCH, RVW_SAMPLE_SELECTION_MISMATCH])
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    (fx["samples"] as Array).append((_rvw_sample_at(fx, sample_id) as Dictionary).duplicate())
+    var errors_dup: Array = _rvw_expect("a repeated sample id is SAMPLE_ID_DUPLICATE only", fx, bank, [RVW_SAMPLE_ID_DUPLICATE])
+    _rvw_assert_named("a duplicate sample id", errors_dup, RVW_SAMPLE_ID_DUPLICATE, sample_id, "", "id")
+    # Reviews table structure.
+    fx = _rvw_fixture(bank)
+    _rvw_add_review(fx, "beginner-99", "Fake Reviewer One")
+    var errors_unknown: Array = _rvw_expect("a Reviews row for a nonexistent sample is REVIEW_UNKNOWN_SAMPLE only", fx, bank, [RVW_REVIEW_UNKNOWN_SAMPLE])
+    _rvw_assert_named("an unknown sample", errors_unknown, RVW_REVIEW_UNKNOWN_SAMPLE, "beginner-99", "Fake Reviewer One", "sample_id")
+    fx = _rvw_fixture(bank)
+    _rvw_add_review(fx, "", "Fake Reviewer One")
+    _rvw_expect("a Reviews row with no sample_id is FIELD_MISSING only", fx, bank, [RVW_FIELD_MISSING])
+    # Malformed tables.
+    fx = _rvw_fixture(bank)
+    var last_id: String = _rvw_sample_id(fx, 24)
+    var good_text: String = _rvw_record_text(fx)
+    var marker: String = "| %s | %s |" % [last_id, (_rvw_sample_at(fx, last_id) as Dictionary)["level"]]
+    check("Review integrity self-test: malformed-row fixture marker is present", marker in good_text, marker)
+    var broken_text: String = good_text.replace(marker, "| extra | %s | %s |" % [last_id, (_rvw_sample_at(fx, last_id) as Dictionary)["level"]])
+    var broken_errors: Array = _rvw_validate(broken_text, _rvw_notes_text(fx), bank)
+    _rvw_assert_codes("a sample row with an extra cell is FIELD_MALFORMED and its sample and reviews are lost", broken_errors, [RVW_FIELD_MALFORMED, RVW_SAMPLE_SELECTION_MISMATCH, RVW_REVIEW_UNKNOWN_SAMPLE, RVW_REVIEW_UNKNOWN_SAMPLE, RVW_REVIEW_UNKNOWN_SAMPLE])
+    var review_row: String = "| %s | %s |" % [sample_id, RVW_FAKE_REVIEWERS[0]]
+    var broken_review: String = good_text.replace(review_row, "| %s | extra | %s |" % [sample_id, RVW_FAKE_REVIEWERS[0]])
+    check("Review integrity self-test: malformed-review fixture marker is present", review_row in good_text, review_row)
+    var broken_review_errors: Array = _rvw_validate(broken_review, _rvw_notes_text(fx), bank)
+    _rvw_assert_codes("a Reviews row with an extra cell is FIELD_MALFORMED and does not count", broken_review_errors, [RVW_FIELD_MALFORMED, RVW_SUMMARY_REVIEWER_WITHOUT_REVIEW, RVW_REVIEWER_COUNT_SHORT, RVW_STATUS_REVIEWED_INVALID])
+    _rvw_assert_codes("empty text is FIELD_MISSING only", _rvw_validate("", "", bank), [RVW_FIELD_MISSING])
+    _rvw_assert_codes("text with only another table is FIELD_MISSING only", _rvw_validate("| rule id | pattern |\n|---|---|\n| add | x |\n", "", bank), [RVW_FIELD_MISSING])
+    var no_reviews_text: String = _rel_render(REL_FAKE_DIFFICULTY_COLUMNS, fx["samples"], "\n")
+    var no_reviews: Array = _rvw_validate(no_reviews_text, "", bank)
+    var no_reviews_codes: Array[String] = _rvw_codes(no_reviews)
+    check("Review integrity self-test: a record without a Reviews table reports FIELD_MISSING", no_reviews_codes.has(RVW_FIELD_MISSING) and no_reviews_codes.has(RVW_REVIEWER_COUNT_SHORT), _rvw_describe_all(no_reviews))
+    # A removed sample row (and its reviews) leaves the sample incomplete.
+    fx = _rvw_fixture(bank)
+    _rvw_drop_sample(fx, _rvw_sample_id(fx, 5))
+    _rvw_expect("a missing sample row is SAMPLE_SELECTION_MISMATCH only", fx, bank, [RVW_SAMPLE_SELECTION_MISMATCH])
+    fx = _rvw_fixture(bank)
+    _rvw_expect("an unchanged fixture still passes", fx, bank, none)
+
+
+func _rvw_test_status(bank: Dictionary) -> void:
+    var none: Array = []
+    var fx: Dictionary = _rvw_fixture(bank)
+    var sample_id: String = _rvw_sample_id(fx, 0)
+    var two: Array = [RVW_FAKE_REVIEWERS[0], RVW_FAKE_REVIEWERS[1]]
+    _rvw_expect("valid complete sample marked reviewed passes", fx, bank, none)
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    var errors: Array = _rvw_expect("complete (3 valid reviewers) but marked not_reviewed", fx, bank, [RVW_STATUS_NOT_REVIEWED_COMPLETE])
+    _rvw_assert_named("a complete sample marked not_reviewed", errors, RVW_STATUS_NOT_REVIEWED_COMPLETE, sample_id, "", "review_status")
+    fx = _rvw_fixture(bank)
+    _rvw_set_reviewers(fx, sample_id, [])
+    _rvw_edit(fx, sample_id, "reviewers", "not assigned")
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_expect("valid incomplete sample marked not_reviewed has only the count shortfall", fx, bank, [RVW_REVIEWER_COUNT_SHORT])
+    fx = _rvw_fixture(bank)
+    _rvw_set_reviewers(fx, sample_id, two)
+    errors = _rvw_expect("2 reviewers, no exception, marked reviewed", fx, bank, [RVW_REVIEWER_COUNT_SHORT, RVW_STATUS_REVIEWED_INVALID])
+    _rvw_assert_named("a reviewed sample that is not supported", errors, RVW_STATUS_REVIEWED_INVALID, sample_id, "", "review_status")
+    fx = _rvw_fixture(bank)
+    _rvw_add_review(fx, sample_id, "not assigned")
+    _rvw_expect("an invalid identity on a reviewed sample", fx, bank, [RVW_REVIEWER_NOT_ASSIGNED, RVW_STATUS_REVIEWED_INVALID])
+    fx = _rvw_fixture(bank)
+    _rvw_add_review(fx, sample_id, RVW_FAKE_REVIEWERS[0])
+    _rvw_expect("a duplicate on a reviewed sample", fx, bank, [RVW_REVIEWER_DUPLICATE, RVW_STATUS_REVIEWED_INVALID])
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "reviewers", "Fake Reviewer One; Fake Reviewer Two")
+    _rvw_expect("a summary mismatch on a reviewed sample", fx, bank, [RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY, RVW_STATUS_REVIEWED_INVALID])
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "d", "9")
+    _rvw_expect("stale puzzle data on a reviewed sample", fx, bank, [RVW_D_STALE, RVW_STATUS_REVIEWED_INVALID])
+    fx = _rvw_fixture(bank)
+    _rvw_add_review(fx, sample_id, REL_FAKE_AUTHOR)
+    _rvw_expect("the author as reviewer on a reviewed sample (also not in the summary)", fx, bank, [RVW_REVIEWER_IS_AUTHOR, RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY, RVW_STATUS_REVIEWED_INVALID])
+    fx = _rvw_fixture(bank)
+    _rvw_set_reviewers(fx, sample_id, two)
+    fx["exceptions"] = [_rvw_exception_row(fx, sample_id, "2")]
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_expect("2 reviewers with a complete exception but marked not_reviewed", fx, bank, [RVW_STATUS_NOT_REVIEWED_COMPLETE])
+
+
+## Message of the REVIEWER_COUNT_SHORT error for a sample, or "" when there is none.
+func _rvw_count_message(errors: Array, sample_id: String) -> String:
+    for error in errors:
+        if error["code"] == RVW_REVIEWER_COUNT_SHORT and error["sample_id"] == sample_id:
+            return error["message"]
+    return ""
+
+
+## Asserts the verified independent-reviewer count in the one shortfall error of a sample, and the requirement.
+func _rvw_assert_verified(label: String, errors: Array, sample_id: String, verified: int, required: int, source: String) -> void:
+    var wanted: String = "%d valid independent reviewer(s)" % verified
+    var message: String = _rvw_count_message(errors, sample_id)
+    var ends: String = "the %s needs %d" % [source, required]
+    check("Review integrity self-test: %s (verified count %d, %s)" % [label, verified, ends], message.begins_with(wanted) and message.ends_with(ends), message)
+
+
+## Asserts that no error of any STATUS_ code is reported.
+func _rvw_assert_no_status(label: String, errors: Array) -> void:
+    var status_codes: Array[String] = []
+    for code in _rvw_codes(errors):
+        if code.begins_with(RVW_STATUS_PREFIX):
+            status_codes.append(code)
+    check("Review integrity self-test: %s reports no status error" % label, status_codes.is_empty(), str(status_codes))
+
+
+## Task 6.17: author identity (requirements 2.28 to 2.30). Blank author, placeholders, matching rules, counting.
+func _rvw_test_author_identity(bank: Dictionary) -> void:
+    var none: Array = []
+    var fx: Dictionary = _rvw_fixture(bank)
+    var sample_id: String = _rvw_sample_id(fx, 0)
+    # (1) A blank author is FIELD_MISSING for that cell only, with no second error for the same cell.
+    for blank_author in ["", "   "]:
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, "author", blank_author)
+        _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+        var errors: Array = _rvw_expect("blank author '%s' is FIELD_MISSING for that cell and a count shortfall, not AUTHOR_IDENTITY_INVALID" % blank_author, fx, bank, [RVW_FIELD_MISSING, RVW_REVIEWER_COUNT_SHORT])
+        _rvw_assert_named("a blank author cell", errors, RVW_FIELD_MISSING, sample_id, "", "author")
+        _rvw_assert_verified("a blank author verifies no reviewer", errors, sample_id, 0, RVW_MIN_REVIEWERS, "requirement")
+        _rvw_assert_no_status("blank author on a not_reviewed sample", errors)
+    # (2) to (5) Placeholders in any letter case and with surrounding whitespace, with three otherwise valid rows (7).
+    var placeholders: Array = [
+        "not recorded", "not assigned", "NOT RECORDED", "Not Assigned", "nOt ReCoRdEd", "  not recorded", "not assigned   ",
+        "   Not Recorded   ",
+    ]
+    for placeholder in placeholders:
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, "author", placeholder)
+        _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+        var errors: Array = _rvw_expect("author '%s' with 3 otherwise valid rows is AUTHOR_IDENTITY_INVALID and one count shortfall" % placeholder, fx, bank, [RVW_AUTHOR_IDENTITY_INVALID, RVW_REVIEWER_COUNT_SHORT])
+        _rvw_assert_named("author '%s'" % placeholder, errors, RVW_AUTHOR_IDENTITY_INVALID, sample_id, "", "author")
+        _rvw_assert_verified("author '%s' with 3 valid rows verifies none" % placeholder, errors, sample_id, 0, RVW_MIN_REVIEWERS, "requirement")
+        _rvw_assert_no_status("author '%s' on a not_reviewed sample (12)" % placeholder, errors)
+        check("Review integrity self-test: the author error for '%s' names the sample in its message path" % placeholder, _rvw_describe_all(errors).begins_with(sample_id), _rvw_describe_all(errors))
+    # (5) The record table parser already trims cells, so the validator's own trimming is tested directly.
+    var spaced_invalid: Array = ["  not recorded  ", "\tNot Assigned\n", " NOT RECORDED", "not assigned ", "", "   ", "\t \n"]
+    var spaced_ok: Array = [" Dr. A. B-Smith ", "\tFake Author\n", " not recorded yet ", "  x"]
+    var trims: bool = true
+    for author in spaced_invalid:
+        trims = trims and not _rvw_author_valid(author)
+    for author in spaced_ok:
+        trims = trims and _rvw_author_valid(author)
+    check("Review integrity self-test: _rvw_author_valid ignores case and surrounding whitespace and accepts every other value (4, 5)", trims)
+    # Other samples with a valid author are unaffected by one invalid sample (13).
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "author", "not recorded")
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    var mixed: Array = _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), bank)
+    var elsewhere: bool = true
+    for error in mixed:
+        elsewhere = elsewhere and error["sample_id"] == sample_id
+    check("Review integrity self-test: one invalid author reports errors only for its own sample", elsewhere and mixed.size() == 2, _rvw_describe_all(mixed))
+    # (6) and (13) Valid authors, including names with spaces and punctuation, pass with three valid reviewers.
+    for author in ["Fake Author", "Dr. A. B-Smith", "Amina O'Neil (Nairobi)", "not recorded yet", "Not Assigned Person", "x"]:
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, "author", author)
+        _rvw_expect("valid author '%s' with 3 valid reviewers passes the count and every check" % author, fx, bank, none)
+    # (13) 4 and 5 reviewers for a valid author still pass.
+    for count in [4, 5]:
+        fx = _rvw_fixture(bank, count)
+        _rvw_edit(fx, sample_id, "author", "Dr. A. B-Smith")
+        _rvw_expect("valid author with %d valid reviewers passes" % count, fx, bank, none)
+    # A reviewer named like the valid author is still REVIEWER_IS_AUTHOR (6.16 behavior is unchanged).
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "author", "Dr. A. B-Smith")
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_set_reviewers(fx, sample_id, [RVW_FAKE_REVIEWERS[0], RVW_FAKE_REVIEWERS[1], RVW_FAKE_REVIEWERS[2], "dr. a. b-smith"])
+    _rvw_expect("a valid author who is also a reviewer is still REVIEWER_IS_AUTHOR only", fx, bank, [RVW_REVIEWER_IS_AUTHOR])
+    # (8) An invalid author with fewer than three rows gives one shortfall and no duplicate or contradictory error.
+    for row_count in [0, 1, 2]:
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, "author", "not recorded")
+        _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+        var names: Array = []
+        for i in range(row_count):
+            names.append(RVW_FAKE_REVIEWERS[i])
+        _rvw_set_reviewers(fx, sample_id, names)
+        var errors: Array = _rvw_expect("invalid author with %d valid row(s) gives the author error and exactly one shortfall" % row_count, fx, bank, [RVW_AUTHOR_IDENTITY_INVALID, RVW_REVIEWER_COUNT_SHORT])
+        _rvw_assert_verified("invalid author with %d row(s)" % row_count, errors, sample_id, 0, RVW_MIN_REVIEWERS, "requirement")
+    # Reviewer-row errors and summary mismatches are still reported next to the author and count errors, and the
+    # placeholder never produces REVIEWER_IS_AUTHOR.
+    var row_cases: Array = [
+        ["a blank row", "   ", [RVW_REVIEWER_BLANK]],
+        ["a 'not assigned' row", "not assigned", [RVW_REVIEWER_NOT_ASSIGNED]],
+        ["a 'not recorded' row (equal to the placeholder author)", "not recorded", [RVW_REVIEWER_NOT_RECORDED]],
+        ["a repeated row", RVW_FAKE_REVIEWERS[0], [RVW_REVIEWER_DUPLICATE]],
+    ]
+    for case_row in row_cases:
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, "author", "not recorded")
+        _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+        _rvw_add_review(fx, sample_id, case_row[1])
+        var wanted: Array = [RVW_AUTHOR_IDENTITY_INVALID, RVW_REVIEWER_COUNT_SHORT]
+        wanted.append_array(case_row[2])
+        _rvw_expect("invalid author plus %s keeps the reviewer-row error, with one shortfall" % case_row[0], fx, bank, wanted)
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "author", "not assigned")
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_edit(fx, sample_id, "reviewers", "Fake Reviewer One; Ghost Reviewer")
+    _rvw_expect("invalid author keeps the summary mismatches (two reviewers missing from the summary, one ghost)", fx, bank, [RVW_AUTHOR_IDENTITY_INVALID, RVW_REVIEWER_COUNT_SHORT, RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY, RVW_REVIEW_REVIEWER_NOT_IN_SUMMARY, RVW_SUMMARY_REVIEWER_WITHOUT_REVIEW])
+    # The review rows are kept as written: the record text still holds the three rows and the stored placeholder.
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "author", "not recorded")
+    var text: String = _rvw_record_text(fx)
+    var rows_before: int = text.count(RVW_FAKE_REVIEWERS[0])
+    _rvw_validate(text, _rvw_notes_text(fx), bank)
+    check("Review integrity self-test: the placeholder author and the three review rows are still stored as written", text.count(RVW_FAKE_REVIEWERS[0]) == rows_before and rows_before > 0 and "| not recorded |" in text)
+    # The named release check for the new code: one PASS or FAIL line, and a separate one from the count check.
+    var results: Array = _rvw_group_results(_rvw_validate(text, _rvw_notes_text(fx), bank))
+    var failed: Array[String] = _rel_failed_names(results)
+    var wanted_checks: Array[String] = []
+    for position in [3, 8, 7]:
+        wanted_checks.append(RVW_CHECKS[position]["name"])
+    wanted_checks.sort()
+    failed.sort()
+    check("Review integrity self-test: an invalid author fails the author check, the count check and the status check, one result per check", results.size() == RVW_CHECKS.size() and failed == wanted_checks, str(failed))
+    check("Review integrity self-test: AUTHOR_IDENTITY_INVALID belongs to exactly one named release check", _rvw_check_count_for(RVW_AUTHOR_IDENTITY_INVALID) == 1)
+
+
+func _rvw_check_count_for(code: String) -> int:
+    var found: int = 0
+    for entry in RVW_CHECKS:
+        if (entry["codes"] as Array).has(code):
+            found += 1
+    return found
+
+
+## Task 6.17: exceptions only lower the required count, and `reviewed` or `not_reviewed` with an invalid author.
+func _rvw_test_author_exceptions_and_status(bank: Dictionary) -> void:
+    var fx: Dictionary = _rvw_fixture(bank)
+    var sample_id: String = _rvw_sample_id(fx, 0)
+    var errors: Array = []
+    # (9) A complete exception lowers the required count only. It never fixes the author or adds to the count.
+    for approved_count in ["1", "2"]:
+        for row_count in [1, 2, 3]:
+            fx = _rvw_fixture(bank)
+            var names: Array = []
+            for i in range(row_count):
+                names.append(RVW_FAKE_REVIEWERS[i])
+            _rvw_set_reviewers(fx, sample_id, names)
+            _rvw_edit(fx, sample_id, "author", "not recorded")
+            _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+            fx["exceptions"] = [_rvw_exception_row(fx, sample_id, approved_count)]
+            errors = _rvw_expect("complete exception for %s with %d row(s) and an invalid author: author error and shortfall remain" % [approved_count, row_count], fx, bank, [RVW_AUTHOR_IDENTITY_INVALID, RVW_REVIEWER_COUNT_SHORT])
+            _rvw_assert_verified("exception for %s with %d row(s) adds nothing to the count" % [approved_count, row_count], errors, sample_id, 0, int(approved_count), "approved exception")
+            _rvw_assert_no_status("exception for %s with an invalid author on not_reviewed" % approved_count, errors)
+    # The same exception still rescues a sample whose author is valid (the lowered requirement is real).
+    for approved_count in ["1", "2"]:
+        fx = _rvw_fixture(bank)
+        var names: Array = []
+        for i in range(int(approved_count)):
+            names.append(RVW_FAKE_REVIEWERS[i])
+        _rvw_set_reviewers(fx, sample_id, names)
+        _rvw_edit(fx, sample_id, "author", "Dr. A. B-Smith")
+        fx["exceptions"] = [_rvw_exception_row(fx, sample_id, approved_count)]
+        _rvw_expect("a complete exception for %s with a valid author and %s reviewer(s) passes" % [approved_count, approved_count], fx, bank, [])
+    # A blank author is invalid too, and an exception does not rescue it either.
+    fx = _rvw_fixture(bank)
+    _rvw_set_reviewers(fx, sample_id, [RVW_FAKE_REVIEWERS[0], RVW_FAKE_REVIEWERS[1]])
+    _rvw_edit(fx, sample_id, "author", "")
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    fx["exceptions"] = [_rvw_exception_row(fx, sample_id, "2")]
+    errors = _rvw_expect("complete exception and a blank author: FIELD_MISSING and the shortfall remain", fx, bank, [RVW_FIELD_MISSING, RVW_REVIEWER_COUNT_SHORT])
+    _rvw_assert_verified("exception and a blank author", errors, sample_id, 0, 2, "approved exception")
+    # (10) An invalid or incomplete exception does not lower the required count.
+    fx = _rvw_fixture(bank)
+    _rvw_set_reviewers(fx, sample_id, [RVW_FAKE_REVIEWERS[0], RVW_FAKE_REVIEWERS[1]])
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    var incomplete: Dictionary = _rvw_exception_row(fx, sample_id, "2")
+    incomplete["approval_reference"] = ""
+    fx["exceptions"] = [incomplete]
+    errors = _rvw_expect("incomplete exception, valid author, 2 rows: still short", fx, bank, [RVW_EXCEPTION_INCOMPLETE, RVW_REVIEWER_COUNT_SHORT])
+    _rvw_assert_verified("an incomplete exception", errors, sample_id, 2, RVW_MIN_REVIEWERS, "requirement")
+    var ambiguous: Dictionary = _rvw_exception_row(fx, sample_id, "3")
+    fx["exceptions"] = [ambiguous]
+    errors = _rvw_expect("ambiguous exception (count 3), valid author, 2 rows: still short", fx, bank, [RVW_EXCEPTION_AMBIGUOUS, RVW_REVIEWER_COUNT_SHORT])
+    _rvw_assert_verified("an ambiguous exception", errors, sample_id, 2, RVW_MIN_REVIEWERS, "requirement")
+    _rvw_edit(fx, sample_id, "author", "not assigned")
+    fx["exceptions"] = [incomplete]
+    errors = _rvw_expect("incomplete exception and an invalid author: author, exception and one shortfall", fx, bank, [RVW_AUTHOR_IDENTITY_INVALID, RVW_EXCEPTION_INCOMPLETE, RVW_REVIEWER_COUNT_SHORT])
+    _rvw_assert_verified("an incomplete exception and an invalid author", errors, sample_id, 0, RVW_MIN_REVIEWERS, "requirement")
+    fx["exceptions"] = [ambiguous]
+    errors = _rvw_expect("ambiguous exception and an invalid author: author, exception and one shortfall", fx, bank, [RVW_AUTHOR_IDENTITY_INVALID, RVW_EXCEPTION_AMBIGUOUS, RVW_REVIEWER_COUNT_SHORT])
+    _rvw_assert_verified("an ambiguous exception and an invalid author", errors, sample_id, 0, RVW_MIN_REVIEWERS, "requirement")
+    # (11) `reviewed` with an invalid or blank author is STATUS_REVIEWED_INVALID.
+    for author in ["not recorded", "not assigned", " Not Recorded ", ""]:
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, "author", author)
+        var first_code: String = RVW_FIELD_MISSING if author.is_empty() else RVW_AUTHOR_IDENTITY_INVALID
+        errors = _rvw_expect("reviewed with author '%s' and 3 valid rows: author error, shortfall and STATUS_REVIEWED_INVALID" % author, fx, bank, [first_code, RVW_REVIEWER_COUNT_SHORT, RVW_STATUS_REVIEWED_INVALID])
+        _rvw_assert_named("a reviewed sample with author '%s'" % author, errors, RVW_STATUS_REVIEWED_INVALID, sample_id, "", "review_status")
+    fx = _rvw_fixture(bank)
+    _rvw_set_reviewers(fx, sample_id, [RVW_FAKE_REVIEWERS[0], RVW_FAKE_REVIEWERS[1]])
+    _rvw_edit(fx, sample_id, "author", "not recorded")
+    fx["exceptions"] = [_rvw_exception_row(fx, sample_id, "2")]
+    _rvw_expect("reviewed with a complete exception and an invalid author is still STATUS_REVIEWED_INVALID", fx, bank, [RVW_AUTHOR_IDENTITY_INVALID, RVW_REVIEWER_COUNT_SHORT, RVW_STATUS_REVIEWED_INVALID])
+    # (12) `not_reviewed` with an invalid author has no status error, STATUS_NOT_REVIEWED_COMPLETE included. The
+    # 3 valid rows would complete the sample if the author were valid.
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_expect("control: the same sample with a valid author and not_reviewed is STATUS_NOT_REVIEWED_COMPLETE", fx, bank, [RVW_STATUS_NOT_REVIEWED_COMPLETE])
+    _rvw_edit(fx, sample_id, "author", "not recorded")
+    errors = _rvw_expect("not_reviewed with an invalid author and 3 valid rows: author and count errors only", fx, bank, [RVW_AUTHOR_IDENTITY_INVALID, RVW_REVIEWER_COUNT_SHORT])
+    _rvw_assert_no_status("not_reviewed with an invalid author", errors)
+    # An error of another kind on another sample does not change this sample's status.
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, _rvw_sample_id(fx, 1), "author", "not recorded")
+    _rvw_expect("an invalid author on one reviewed sample leaves a different reviewed sample alone", fx, bank, [RVW_AUTHOR_IDENTITY_INVALID, RVW_REVIEWER_COUNT_SHORT, RVW_STATUS_REVIEWED_INVALID])
+    # Requirement 2.30 for every kind of error on a reviewed sample (a non-STATUS error of any code).
+    var kinds: Array = [
+        ["structural (SAMPLE_ID_MISMATCH)", "id", "beginner-0"],
+        ["field (FIELD_MALFORMED)", "d", "one"],
+        ["selection (SAMPLE_SELECTION_MISMATCH)", "sample_reason", RVW_REASON_RANDOM],
+        ["puzzle data (D_STALE)", "d", "9"],
+    ]
+    for kind in kinds:
+        fx = _rvw_fixture(bank)
+        _rvw_edit(fx, sample_id, kind[1], kind[2])
+        for review in fx["reviews"]:
+            if kind[1] == "id" and review["sample_id"] == sample_id:
+                review["sample_id"] = kind[2]
+        errors = _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), bank)
+        var reported: bool = false
+        for error in errors:
+            reported = reported or (error["code"] == RVW_STATUS_REVIEWED_INVALID and error["sample_id"] == (kind[2] if kind[1] == "id" else sample_id))
+        check("Review integrity self-test: a reviewed sample with a %s error is STATUS_REVIEWED_INVALID" % kind[0], reported, _rvw_describe_all(errors))
+
+
+## Task 6.17: validation changes nothing it reads, and repeats exactly (tests 14 and 15).
+func _rvw_test_author_read_only_and_order(bank: Dictionary) -> void:
+    var fx: Dictionary = _rvw_fixture(bank)
+    var first_id: String = _rvw_sample_id(fx, 0)
+    var second_id: String = _rvw_sample_id(fx, 1)
+    var third_id: String = _rvw_sample_id(fx, 2)
+    _rvw_edit(fx, first_id, "author", "not recorded")
+    _rvw_edit(fx, second_id, "author", "  NOT ASSIGNED ")
+    _rvw_edit(fx, third_id, "author", "")
+    _rvw_set_reviewers(fx, second_id, [RVW_FAKE_REVIEWERS[0], RVW_FAKE_REVIEWERS[1]])
+    _rvw_add_review(fx, first_id, "not assigned")
+    fx["exceptions"] = [_rvw_exception_row(fx, second_id, "2")]
+    var record: String = _rvw_record_text(fx)
+    var notes: String = _rvw_notes_text(fx)
+    var fixture_hash: String = var_to_str(fx).sha256_text()
+    var samples_hash: String = var_to_str(fx["samples"]).sha256_text()
+    var reviews_hash: String = var_to_str(fx["reviews"]).sha256_text()
+    var exceptions_hash: String = var_to_str(fx["exceptions"]).sha256_text()
+    var record_hash: String = record.sha256_text()
+    var notes_hash: String = notes.sha256_text()
+    var bank_hash: String = var_to_str(bank).sha256_text()
+    var real_bank_hash: String = var_to_str(PuzzleBank.BANK).sha256_text()
+    var first: Array = _rvw_validate(record, notes, bank)
+    var second: Array = _rvw_validate(record, notes, bank)
+    var third: Array = _rvw_validate(record, notes, bank)
+    check("Review integrity self-test: the sample rows, review rows and exception data are unchanged by validation (14)", var_to_str(fx).sha256_text() == fixture_hash and var_to_str(fx["samples"]).sha256_text() == samples_hash and var_to_str(fx["reviews"]).sha256_text() == reviews_hash and var_to_str(fx["exceptions"]).sha256_text() == exceptions_hash)
+    check("Review integrity self-test: the record text, Notes text and bank are byte-identical after validating invalid authors (14)", record.sha256_text() == record_hash and notes.sha256_text() == notes_hash and var_to_str(bank).sha256_text() == bank_hash and var_to_str(PuzzleBank.BANK).sha256_text() == real_bank_hash)
+    check("Review integrity self-test: the stored author values are still the placeholders and the blank (14)", "| not recorded |" in record and "NOT ASSIGNED" in record)
+    var codes: Array[String] = _rvw_codes(first)
+    var author_count: int = codes.count(RVW_AUTHOR_IDENTITY_INVALID)
+    check("Review integrity self-test: two placeholder authors give two AUTHOR_IDENTITY_INVALID errors and the blank gives FIELD_MISSING", author_count == 2 and codes.count(RVW_FIELD_MISSING) == 1 and codes.count(RVW_REVIEWER_COUNT_SHORT) == 3, str(codes))
+    check("Review integrity self-test: repeated validation gives identical errors in identical order with invalid authors (15)", var_to_str(first) == var_to_str(second) and var_to_str(second) == var_to_str(third) and first.size() > 0)
+    # Order: sample table rows (author errors in table order), the Reviews table rows, then status errors.
+    var positions: Array[String] = []
+    for error in first:
+        positions.append("%s %s" % [error["sample_id"], error["code"]])
+    var expected: Array = [
+        "%s %s" % [first_id, RVW_AUTHOR_IDENTITY_INVALID], "%s %s" % [first_id, RVW_REVIEWER_COUNT_SHORT],
+        "%s %s" % [second_id, RVW_AUTHOR_IDENTITY_INVALID], "%s %s" % [second_id, RVW_REVIEWER_COUNT_SHORT],
+        "%s %s" % [third_id, RVW_FIELD_MISSING], "%s %s" % [third_id, RVW_REVIEWER_COUNT_SHORT],
+        "%s %s" % [first_id, RVW_REVIEWER_NOT_ASSIGNED],
+    ]
+    var sample_part: Array = positions.slice(0, 6)
+    check("Review integrity self-test: author and count errors follow the sample table order", sample_part == expected.slice(0, 6), str(sample_part))
+    check("Review integrity self-test: the Reviews table error (a 'not assigned' row) follows the sample table errors", positions.slice(6, 7) == expected.slice(6, 7), str(positions))
+    check("Review integrity self-test: status errors come last and name the three reviewed samples", positions.slice(7) == ["%s %s" % [first_id, RVW_STATUS_REVIEWED_INVALID], "%s %s" % [second_id, RVW_STATUS_REVIEWED_INVALID], "%s %s" % [third_id, RVW_STATUS_REVIEWED_INVALID]], str(positions))
+
+
+## Task 6.17: the shipped record. Its `not recorded` authors are reported on the real text (read only).
+func _rvw_test_real_authors(bank: Dictionary) -> void:
+    var real_hash: String = FileAccess.get_sha256(REL_DIFFICULTY_PATH)
+    var text: String = _rel_read(REL_DIFFICULTY_PATH)
+    var errors: Array = _rvw_validate(text, _rel_read(RVW_TASKS_PATH), bank)
+    var table: Dictionary = _rel_parse_table(text, RVW_SAMPLE_COLUMNS)
+    var placeholder_ids: Array[String] = []
+    var blank_ids: Array[String] = []
+    for row in table["rows"]:
+        if not _rvw_author_valid(row["author"]):
+            if _rvw_normalize(row["author"]).is_empty():
+                blank_ids.append(row["id"])
+            else:
+                placeholder_ids.append(row["id"])
+    var reported: Array[String] = []
+    var shortfalls: Array[String] = []
+    for error in errors:
+        if error["code"] == RVW_AUTHOR_IDENTITY_INVALID:
+            reported.append(error["sample_id"])
+            check("Review integrity self-test: real record %s names the author field" % error["sample_id"], error["field"] == "author" and (error["reviewer"] as String).is_empty())
+        elif error["code"] == RVW_REVIEWER_COUNT_SHORT:
+            shortfalls.append(error["sample_id"])
+    check("Review integrity self-test: the real record has samples whose author is a placeholder", not placeholder_ids.is_empty(), str(placeholder_ids))
+    check("Review integrity self-test: every real sample with a placeholder author gets exactly one AUTHOR_IDENTITY_INVALID", reported == placeholder_ids, "reported %s, expected %s" % [str(reported), str(placeholder_ids)])
+    var covered: bool = true
+    for sample_id in placeholder_ids + blank_ids:
+        covered = covered and shortfalls.count(sample_id) == 1
+    check("Review integrity self-test: every real sample with an invalid author also has exactly one REVIEWER_COUNT_SHORT", covered, str(shortfalls))
+    check("Review integrity self-test: the real record is read only (hash unchanged) while its authors are validated", FileAccess.get_sha256(REL_DIFFICULTY_PATH) == real_hash)
+
+
+func _rvw_meets_requirement_2_11(fx: Dictionary, bank: Dictionary) -> bool:
+    var per_level: Dictionary = {}
+    var rules: Dictionary = {}
+    for row in fx["samples"]:
+        var level: String = row["level"]
+        if not per_level.has(level):
+            per_level[level] = []
+        (per_level[level] as Array).append(int(bank[level][int(row["index"])]["d"]))
+        rules[_rvw_rule_id(bank[level][int(row["index"])])] = true
+    for level in PuzzleBank.LEVELS:
+        var sampled: Array = per_level.get(level, [])
+        var d_values: Array = []
+        for puzzle in bank[level]:
+            d_values.append(int(puzzle["d"]))
+        if sampled.size() < RVW_SAMPLE_PER_LEVEL or not sampled.has(d_values.min()) or not sampled.has(d_values.max()):
+            return false
+    for level in bank:
+        for puzzle in bank[level]:
+            if not rules.has(_rvw_rule_id(puzzle)):
+                return false
+    return true
+
+
+func _rvw_test_selection(bank: Dictionary) -> void:
+    var none: Array = []
+    var fx: Dictionary = _rvw_fixture(bank)
+    check("Review integrity self-test: the exact derived sample meets requirement 2.11 too", _rvw_meets_requirement_2_11(fx, bank))
+    _rvw_expect("the exact derived sample passes", fx, bank, none)
+    var sample_id: String = _rvw_sample_id(fx, 0)
+    var reason_row: Dictionary = _rvw_sample_at(fx, sample_id)
+    var real_reason: String = reason_row["sample_reason"]
+    _rvw_edit(fx, sample_id, "sample_reason", RVW_REASON_RANDOM)
+    _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    var errors: Array = _rvw_expect("a wrong sample_reason ('%s' instead of '%s') is SAMPLE_SELECTION_MISMATCH only" % [RVW_REASON_RANDOM, real_reason], fx, bank, [RVW_SAMPLE_SELECTION_MISMATCH])
+    _rvw_assert_named("a wrong sample_reason", errors, RVW_SAMPLE_SELECTION_MISMATCH, sample_id, "", "sample_reason")
+    fx = _rvw_fixture(bank)
+    var random_id: String = ""
+    for row in fx["samples"]:
+        if row["sample_reason"] == RVW_REASON_RANDOM and row["level"] == RVW_SWAP_LEVEL:
+            random_id = row["id"]
+            break
+    var spare: int = 0
+    while _rvw_sample_at(fx, "%s-%02d" % [RVW_SWAP_LEVEL, spare]).size() > 0:
+        spare += 1
+    _rvw_swap_sample(fx, bank, random_id, RVW_SWAP_LEVEL, spare)
+    _rvw_edit(fx, "%s-%02d" % [RVW_SWAP_LEVEL, spare], "review_status", RVW_STATUS_NOT_REVIEWED)
+    errors = _rvw_expect("one extra id replacing a random row is an extra and a missing id", fx, bank, [RVW_SAMPLE_SELECTION_MISMATCH, RVW_SAMPLE_SELECTION_MISMATCH])
+    _rvw_assert_named("an extra id", errors, RVW_SAMPLE_SELECTION_MISMATCH, "%s-%02d" % [RVW_SWAP_LEVEL, spare], "", "id")
+    _rvw_assert_named("a missing id", errors, RVW_SAMPLE_SELECTION_MISMATCH, random_id, "", "id")
+    fx = _rvw_fixture(bank)
+    _rvw_drop_sample(fx, random_id)
+    errors = _rvw_expect("one missing id is SAMPLE_SELECTION_MISMATCH only", fx, bank, [RVW_SAMPLE_SELECTION_MISMATCH])
+    _rvw_assert_named("a missing id (row removed)", errors, RVW_SAMPLE_SELECTION_MISMATCH, random_id, "", "id")
+    # A hand-chosen sample that meets requirement 2.11 but is not what the selection order gives.
+    fx = _rvw_fixture(bank)
+    var replaced: Array[String] = []
+    var next_index: int = 0
+    for row in (fx["samples"] as Array).duplicate():
+        if row["sample_reason"] == RVW_REASON_RANDOM and row["level"] == RVW_SWAP_LEVEL:
+            while _rvw_sample_at(fx, "%s-%02d" % [RVW_SWAP_LEVEL, next_index]).size() > 0:
+                next_index += 1
+            var new_id: String = "%s-%02d" % [RVW_SWAP_LEVEL, next_index]
+            _rvw_swap_sample(fx, bank, row["id"], RVW_SWAP_LEVEL, next_index)
+            _rvw_edit(fx, new_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+            replaced.append(new_id)
+    check("Review integrity self-test: the hand-chosen sample differs from the derived one but meets requirement 2.11", replaced.size() == 2 and _rvw_meets_requirement_2_11(fx, bank), str(replaced))
+    _rvw_expect("a hand-chosen sample that meets requirement 2.11 fails the selection check (2 extra, 2 missing)", fx, bank, [RVW_SAMPLE_SELECTION_MISMATCH, RVW_SAMPLE_SELECTION_MISMATCH, RVW_SAMPLE_SELECTION_MISMATCH, RVW_SAMPLE_SELECTION_MISMATCH])
+    # A later change to d moves the expected sample, and that is reported, not repaired.
+    var changed: Dictionary = bank.duplicate(true)
+    changed["easy"][14]["d"] = int(bank["easy"][10]["d"]) + 1
+    fx = _rvw_fixture(bank)
+    _rvw_edit(fx, "easy-14", "review_status", RVW_STATUS_NOT_REVIEWED)
+    var moved: Array = _rvw_validate(_rvw_record_text(fx), _rvw_notes_text(fx), changed)
+    var moved_codes: Array[String] = _rvw_codes(moved)
+    check("Review integrity self-test: a BANK copy whose d moves the highest puzzle reports SAMPLE_SELECTION_MISMATCH", moved_codes.has(RVW_SAMPLE_SELECTION_MISMATCH) and moved_codes.has(RVW_D_STALE), _rvw_describe_all(moved))
+
+
+func _rvw_test_order_and_read_only(bank: Dictionary) -> void:
+    var fx: Dictionary = _rvw_fixture(bank)
+    var late_id: String = _rvw_sample_id(fx, 3)
+    var early_id: String = _rvw_sample_id(fx, 1)
+    var review_id: String = _rvw_sample_id(fx, 0)
+    for sample_id in [early_id, late_id, review_id]:
+        _rvw_edit(fx, sample_id, "review_status", RVW_STATUS_NOT_REVIEWED)
+    _rvw_edit(fx, late_id, "d", "9")
+    _rvw_edit(fx, early_id, "answer", "9999")
+    _rvw_add_review(fx, review_id, RVW_FAKE_REVIEWERS[0])
+    var record: String = _rvw_record_text(fx)
+    var notes: String = _rvw_notes_text(fx)
+    var record_hash: String = record.sha256_text()
+    var notes_hash: String = notes.sha256_text()
+    var bank_hash: String = var_to_str(bank).sha256_text()
+    var first: Array = _rvw_validate(record, notes, bank)
+    var second: Array = _rvw_validate(record, notes, bank)
+    var codes: Array[String] = _rvw_codes(first)
+    var expected: Array[String] = [RVW_ANSWER_STALE, RVW_D_STALE, RVW_REVIEWER_DUPLICATE]
+    check("Review integrity self-test: errors come in sample table order, then Reviews table order", codes == expected, str(codes))
+    check("Review integrity self-test: repeated validation gives identical errors", var_to_str(first) == var_to_str(second))
+    check("Review integrity self-test: record text, Notes text and bank are byte-identical after validation", record.sha256_text() == record_hash and notes.sha256_text() == notes_hash and var_to_str(bank).sha256_text() == bank_hash)
+    var shape: bool = true
+    for error in first:
+        shape = shape and (error as Dictionary).keys() == ["code", "sample_id", "reviewer", "field", "message"]
+    check("Review integrity self-test: each error is {code, sample_id, reviewer, field, message}", shape and first.size() == 3, str(first))
+
+
+func _rvw_test_files_and_real_records(bank: Dictionary) -> void:
+    var none: Array = []
+    var fx: Dictionary = _rvw_fixture(bank)
+    var record_path: String = OS.get_temp_dir().path_join("%s_record.md" % RVW_FAKE_FILE_STEM)
+    var notes_path: String = OS.get_temp_dir().path_join("%s_notes.md" % RVW_FAKE_FILE_STEM)
+    var wrote: bool = _rel_write(record_path, _rvw_record_text(fx, "\r\n"))
+    wrote = _rel_write(notes_path, _rvw_notes_text(fx, "\r\n")) and wrote
+    check("Review integrity self-test: fake record and Notes written to the temp folder", wrote, OS.get_temp_dir())
+    var record_hash: String = FileAccess.get_sha256(record_path)
+    var notes_hash: String = FileAccess.get_sha256(notes_path)
+    var errors: Array = _rvw_validate(_rel_read(record_path), _rel_read(notes_path), bank)
+    _rvw_assert_codes("fake record and Notes read from disk with CRLF pass", errors, none)
+    check("Review integrity self-test: the files on disk are byte-identical after validation", FileAccess.get_sha256(record_path) == record_hash and FileAccess.get_sha256(notes_path) == notes_hash)
+    DirAccess.remove_absolute(record_path)
+    DirAccess.remove_absolute(notes_path)
+    check("Review integrity self-test: fake files removed from the temp folder", not FileAccess.file_exists(record_path) and not FileAccess.file_exists(notes_path))
+    _rvw_assert_codes("a missing record file reads as empty text and fails", _rvw_validate(_rel_read(record_path), "", bank), [RVW_FIELD_MISSING])
+    # The real records (read-only). The review state is not asserted: it passes only after the human reviews.
+    var real_hash: String = FileAccess.get_sha256(REL_DIFFICULTY_PATH)
+    var tasks_hash: String = FileAccess.get_sha256(RVW_TASKS_PATH)
+    var real: Array = _rvw_validate(_rel_read(REL_DIFFICULTY_PATH), _rel_read(RVW_TASKS_PATH), bank)
+    var structural: Array[String] = [
+        RVW_SAMPLE_ID_DUPLICATE, RVW_SAMPLE_ID_MISMATCH, RVW_SAMPLE_NOT_IN_BANK, RVW_REVIEW_UNKNOWN_SAMPLE,
+        RVW_FIELD_MISSING, RVW_FIELD_MALFORMED, RVW_EXCEPTION_INCOMPLETE, RVW_EXCEPTION_AMBIGUOUS,
+    ]
+    var stale: Array[String] = [RVW_TERMS_STALE, RVW_RULE_STALE, RVW_ANSWER_STALE, RVW_D_STALE]
+    var selection: Array[String] = [RVW_SAMPLE_SELECTION_MISMATCH]
+    var found: Array[String] = _rvw_codes(real)
+    check("Review integrity self-test: real record has unique valid ids, no malformed field and a well-formed exception table", _rvw_none_of(found, structural), _rvw_describe_all(real))
+    check("Review integrity self-test: real record puzzle_terms, rule, answer and d match BANK", _rvw_none_of(found, stale), _rvw_describe_all(real))
+    check("Review integrity self-test: real sample equals the documented selection order derived from BANK", _rvw_none_of(found, selection), _rvw_describe_all(real))
+    check("Review integrity self-test: the real record and tasks.md are unchanged by validation", FileAccess.get_sha256(REL_DIFFICULTY_PATH) == real_hash and FileAccess.get_sha256(RVW_TASKS_PATH) == tasks_hash)
+
+
+func _rvw_none_of(codes: Array[String], unwanted: Array[String]) -> bool:
+    for code in codes:
+        if unwanted.has(code):
+            return false
+    return true
 
 
 ## ---------------------------------------------------------------------------

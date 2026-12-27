@@ -565,6 +565,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416303032
+      },
+      {
+        "executionId": "b48f6e75-f3dc-41de-83a1-5986ac605c28",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798352244411
+      },
+      {
+        "executionId": "b48f6e75-f3dc-41de-83a1-5986ac605c28",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798353350488
       }
     ],
     "6.7 Create the hint review record `docs/hint-review.md` (records only)": [
@@ -572,6 +582,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416303280
+      },
+      {
+        "executionId": "37598299-b65f-4f4e-ad6b-d3701a5cbcc5",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798353669096
+      },
+      {
+        "executionId": "37598299-b65f-4f4e-ad6b-d3701a5cbcc5",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798354075890
       }
     ],
     "6.8 Add release-mode checks to `tests/run_tests.gd` (`-- --release`) that read `docs/hint-review.md` and `docs/difficulty-review.md`": [
@@ -579,6 +599,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416303551
+      },
+      {
+        "executionId": "c033da57-5837-4bb7-be18-ac81e86d5f91",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798355633701
+      },
+      {
+        "executionId": "c033da57-5837-4bb7-be18-ac81e86d5f91",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798356887968
       }
     ],
     "7. Validation gate 2: bank validation, rubric and lint": [
@@ -984,6 +1014,72 @@
         "executionId": "67e456c0-1343-4b3c-b732-bae2d5fd9cd1",
         "chatSessionId": "sess_02912ee0-474d-44af-8b2d-bfb358a8addd",
         "timestamp": 1798351807204
+      }
+    ],
+    "6. Add the puzzle content (15 per level, 75 total)": [
+      {
+        "executionId": "c033da57-5837-4bb7-be18-ac81e86d5f91",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798356888262
+      },
+      {
+        "executionId": "eb653bdb-7374-45cc-b9a8-d7ff31e3980f",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798359464098
+      },
+      {
+        "executionId": "f4e99bdc-45bc-48d2-8014-774cfadfb38e",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798359954329
+      },
+      {
+        "executionId": "f4e99bdc-45bc-48d2-8014-774cfadfb38e",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798361465770
+      },
+      {
+        "executionId": "f32ef0fc-6693-4296-86bd-708cb5af3a3e",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798362155241
+      },
+      {
+        "executionId": "f32ef0fc-6693-4296-86bd-708cb5af3a3e",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798365068837
+      },
+      {
+        "executionId": "038d786f-fb83-4699-aa58-95205033d4b5",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798365437343
+      },
+      {
+        "executionId": "4952da60-74cc-4a8d-8155-668bda12abec",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798365798138
+      }
+    ],
+    "6.16 Add difficulty-review integrity checks to `tests/run_tests.gd` release mode (requirements 2.23 to 2.27, `design.md` \"Difficulty review integrity\")": [
+      {
+        "executionId": "f4e99bdc-45bc-48d2-8014-774cfadfb38e",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798359954922
+      },
+      {
+        "executionId": "f4e99bdc-45bc-48d2-8014-774cfadfb38e",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798361462659
+      }
+    ],
+    "6.17 Validate author identity for independent reviews in `tests/run_tests.gd` (requirements 2.28 to 2.30, `design.md` \"Author identity\")": [
+      {
+        "executionId": "f32ef0fc-6693-4296-86bd-708cb5af3a3e",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798362203124
+      },
+      {
+        "executionId": "f32ef0fc-6693-4296-86bd-708cb5af3a3e",
+        "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
+        "timestamp": 1798365066440
       }
     ]
   }
