@@ -1,6 +1,8 @@
 extends Control
 
+const PuzzleBank = preload("res://scripts/puzzle_bank.gd")
 const TOTAL_QUESTIONS := 10
+const LEVEL_BUTTON_MIN_HEIGHT := 58
 
 var language := "en"
 var question_index := 0
@@ -42,10 +44,17 @@ var how_button: Button
 var settings_button: Button
 var about_button: Button
 var home_button: Button
+var level_panel: Control
+var level_title_label: Label
+var level_home_button: Button
+var level_language_button: Button
+var level_buttons: Array[Button] = []
+var level_description_labels: Array[Label] = []
 
 func _ready() -> void:
     _build_interface()
     _build_home_screen()
+    _build_level_screen()
     _show_home_screen()
 
 func _tr(key: String) -> String:
@@ -443,7 +452,7 @@ func _build_home_screen() -> void:
     content.add_child(spacer)
 
     play_button = _make_home_button("PLAY NUMBER CHALLENGE", true)
-    play_button.pressed.connect(_start_number_game)
+    play_button.pressed.connect(_on_play_pressed)
     content.add_child(play_button)
 
     var games_title := Label.new()
@@ -491,7 +500,19 @@ func _make_home_button(button_text: String, is_primary: bool) -> Button:
     button.add_theme_stylebox_override("disabled", _button_style("#1B2B43"))
     return button
 
+func _refresh_level_text() -> void:
+    if level_title_label == null:
+        return
+    level_title_label.text = _tr("choose_level")
+    level_home_button.text = _tr("back_home")
+    level_language_button.text = _tr("language")
+    for index in range(level_buttons.size()):
+        var level: String = PuzzleBank.LEVELS[index]
+        level_buttons[index].text = _tr("level_" + level)
+        level_description_labels[index].text = _tr("level_desc_" + level)
+
 func _refresh_home_text() -> void:
+    _refresh_level_text()
     if home_title_label == null:
         return
     if language == "en":
@@ -516,9 +537,110 @@ func _show_home_screen() -> void:
         home_panel.visible = true
     if root_box != null:
         root_box.visible = false
+    if level_panel != null:
+        level_panel.visible = false
+
+func _build_level_screen() -> void:
+    level_panel = Control.new()
+    level_panel.name = "LevelScreen"
+    level_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    level_panel.visible = false
+    add_child(level_panel)
+
+    var outer_margin := MarginContainer.new()
+    outer_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    outer_margin.add_theme_constant_override("margin_left", 28)
+    outer_margin.add_theme_constant_override("margin_right", 28)
+    outer_margin.add_theme_constant_override("margin_top", 28)
+    outer_margin.add_theme_constant_override("margin_bottom", 28)
+    level_panel.add_child(outer_margin)
+
+    var content := VBoxContainer.new()
+    content.add_theme_constant_override("separation", 14)
+    outer_margin.add_child(content)
+
+    var top_row := HBoxContainer.new()
+    top_row.add_theme_constant_override("separation", 12)
+    content.add_child(top_row)
+
+    level_home_button = _make_home_button(_tr("back_home"), false)
+    level_home_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+    level_home_button.pressed.connect(_show_home_screen)
+    top_row.add_child(level_home_button)
+
+    var top_spacer := Control.new()
+    top_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    top_row.add_child(top_spacer)
+
+    level_language_button = _make_home_button(_tr("language"), false)
+    level_language_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+    level_language_button.pressed.connect(_toggle_language)
+    top_row.add_child(level_language_button)
+
+    level_title_label = Label.new()
+    level_title_label.text = _tr("choose_level")
+    level_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    level_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    level_title_label.add_theme_font_size_override("font_size", 38)
+    level_title_label.add_theme_color_override("font_color", Color("#F8C547"))
+    content.add_child(level_title_label)
+
+    var scroll := ScrollContainer.new()
+    scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+    content.add_child(scroll)
+
+    var level_list := VBoxContainer.new()
+    level_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    level_list.add_theme_constant_override("separation", 20)
+    scroll.add_child(level_list)
+
+    level_buttons.clear()
+    level_description_labels.clear()
+    for level in PuzzleBank.LEVELS:
+        var group := VBoxContainer.new()
+        group.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        group.add_theme_constant_override("separation", 6)
+        level_list.add_child(group)
+
+        var level_button := _make_home_button(_tr("level_" + level), false)
+        level_button.custom_minimum_size.y = LEVEL_BUTTON_MIN_HEIGHT
+        level_button.add_theme_font_size_override("font_size", 15)
+        level_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+        group.add_child(level_button)
+        level_buttons.append(level_button)
+        level_button.pressed.connect(_on_level_pressed.bind(level))
+
+        var description := Label.new()
+        description.text = _tr("level_desc_" + level)
+        description.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+        description.add_theme_font_size_override("font_size", 14)
+        description.add_theme_color_override("font_color", Color("#B8C4D9"))
+        group.add_child(description)
+        level_description_labels.append(description)
+
+func _show_level_screen() -> void:
+    if level_panel == null:
+        return
+    if home_panel != null:
+        home_panel.visible = false
+    if root_box != null:
+        root_box.visible = false
+    _refresh_level_text()
+    level_panel.visible = true
+
+func _on_play_pressed() -> void:
+    _show_level_screen()
+
+func _on_level_pressed(_level: String) -> void:
+    # Task 10.1 replaces this with _start_round(level).
+    _start_number_game()
 
 func _start_number_game() -> void:
     home_panel.visible = false
+    if level_panel != null:
+        level_panel.visible = false
     root_box.visible = true
     question_index = 0
     score = 0

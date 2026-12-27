@@ -204,7 +204,7 @@ Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rub
     - **Verify.** Run the baseline normal suite before editing (expected last result: passed 1044, failed 0, skipped 1), then the final normal suite, `-- --calibrate`, `--headless --path . --quit` and `-- --release` (it keeps failing on the unreviewed records, and now also reports the samples whose author is `not recorded`; report each remaining blocker and separate it from implementation failures). Mutate the validator on a disposable copy to show the new tests fail, and verify the restoration. Write `tests/logs/task-6.17-evidence.md` with counts, exit codes, stderr sizes, hashes, files changed and Git status. No human review is claimed.
     - _Requirements: 2.25, 2.27, 2.28, 2.29, 2.30, 14.3, 14.4, 14.7_
 
-- [ ] 7. Validation gate 2: bank validation, rubric and lint
+- [x] 7. Validation gate 2: bank validation, rubric and lint
   - Run the test runner and report passes and failures as observed. Gate 2 passes only when `validate_bank()` has no errors for 75 puzzles, `rubric_rating` equals `d`, the rating bounds, monotonicity and progression tests pass, `lint_hints` has zero warnings, and the validation, read-only and separation tests pass.
   - Do not wire rounds into gameplay (task 10), and do not start any later UI task, while this gate is open. If the test runner could not be run, report "not run" and the gate stays open.
   - _Requirements: 14.1, 14.6, 14.7_
@@ -219,13 +219,13 @@ Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rub
     - **Property 9: Missing localization key falls back to the key**
     - **Validates: Requirements 7.5**
 
-- [ ] 9. Build the Level Screen
-  - [ ] 9.1 Add `_build_level_screen()` and `_show_level_screen()` to `main.gd`
+- [x] 9. Build the Level Screen
+  - [x] 9.1 Add `_build_level_screen()` and `_show_level_screen()` to `main.gd`
     - Containers only, a `ScrollContainer` for the five level groups (button at least 58 px high plus a description label), HOME and language controls at least 44 px, no gold button, level names as text.
     - _Requirements: 1.2, 1.5, 1.6, 8.1, 8.2, 8.3, 8.4, 8.6, 8.7, 8.8, 9.7_
-  - [ ] 9.2 Connect the Play button to the level screen, connect each level button with `_on_level_pressed(level)`, and make `_show_home_screen()` hide the level screen
+  - [x] 9.2 Connect the Play button to the level screen, connect each level button with `_on_level_pressed(level)`, and make `_show_home_screen()` hide the level screen
     - _Requirements: 1.1, 1.3, 1.4, 9.5_
-  - [ ] 9.3 Refresh level-screen text from `_toggle_language()` and `_refresh_home_text()`
+  - [x] 9.3 Refresh level-screen text from `_toggle_language()` and `_refresh_home_text()`
     - _Requirements: 7.2_
 
 - [ ] 10. Wire rounds into gameplay

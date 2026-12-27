@@ -616,6 +616,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416303761
+      },
+      {
+        "executionId": "6b508945-6563-433e-8a26-f49a77d9ed45",
+        "chatSessionId": "sess_1fd4acb3-c25b-4d47-868a-df364dc499f3",
+        "timestamp": 1798366026845
+      },
+      {
+        "executionId": "6b508945-6563-433e-8a26-f49a77d9ed45",
+        "chatSessionId": "sess_1fd4acb3-c25b-4d47-868a-df364dc499f3",
+        "timestamp": 1798366737955
       }
     ],
     "8.1 Add the new keys to both the `en` and `sw` dictionaries in `_tr()` in `scripts/main.gd`, including `how_title`, `how_body`, `about_title` and `about_body`": [
@@ -684,6 +694,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416304668
+      },
+      {
+        "executionId": "5ab6975a-c291-4339-956d-3d9977a42292",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798369314283
+      },
+      {
+        "executionId": "5ab6975a-c291-4339-956d-3d9977a42292",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798369692112
       }
     ],
     "9.2 Connect the Play button to the level screen, connect each level button with `_on_level_pressed(level)`, and make `_show_home_screen()` hide the level screen": [
@@ -691,6 +711,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416304924
+      },
+      {
+        "executionId": "dff4a61d-9632-4f0a-b259-de15bbd0e184",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798369824404
+      },
+      {
+        "executionId": "dff4a61d-9632-4f0a-b259-de15bbd0e184",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798370417657
       }
     ],
     "9.3 Refresh level-screen text from `_toggle_language()` and `_refresh_home_text()`": [
@@ -698,6 +728,16 @@
         "executionId": "fb6b37ac-d441-42ac-8f6a-009594f96a8b",
         "chatSessionId": "sess_ee73a450-7eb9-4905-ab45-660e3ccc3e2f",
         "timestamp": 1797416305117
+      },
+      {
+        "executionId": "34d671f4-c9bd-454f-99d7-0f67f71d7c67",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798370715297
+      },
+      {
+        "executionId": "34d671f4-c9bd-454f-99d7-0f67f71d7c67",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798370990762
       }
     ],
     "10.1 Replace `puzzles` with `round_puzzles`, add `selected_level` and `rng`, and create `_start_round(level)` using `RoundBuilder.build_round` and `new_round_state`": [
@@ -1080,6 +1120,13 @@
         "executionId": "f32ef0fc-6693-4296-86bd-708cb5af3a3e",
         "chatSessionId": "sess_913a316e-5740-4a2d-bf3b-4956b324c8f9",
         "timestamp": 1798365066440
+      }
+    ],
+    "9. Build the Level Screen": [
+      {
+        "executionId": "34d671f4-c9bd-454f-99d7-0f67f71d7c67",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798370993514
       }
     ]
   }
