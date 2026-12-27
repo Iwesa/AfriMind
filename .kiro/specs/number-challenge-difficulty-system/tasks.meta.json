@@ -1175,6 +1175,18 @@
         "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
         "timestamp": 1798374448425
       }
+    ],
+    "10.5 Raise the gameplay-screen HOME and language buttons to a minimum height of 44 px": [
+      {
+        "executionId": "9155680e-c461-467a-9f4c-3021117d8cac",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798379947598
+      },
+      {
+        "executionId": "9155680e-c461-467a-9f4c-3021117d8cac",
+        "chatSessionId": "sess_d0261b15-1cdb-4933-80d7-59494ac15c05",
+        "timestamp": 1798380360470
+      }
     ]
   }
 }

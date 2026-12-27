@@ -240,6 +240,9 @@ Approved file layout: `scripts/puzzle_bank.gd` (data, rule math, validation, rub
     - _Requirements: 6.1, 6.2, 7.3_
   - [x] 10.4 Make Play Again call `_start_round(selected_level)` and add the `change_level_button` (58 px, results view only)
     - _Requirements: 6.3, 6.4, 6.5_
+  - [x] 10.5 Raise the gameplay-screen HOME and language buttons to a minimum height of 44 px
+    - Added after the task 10.4 integration test measured both at 31 px. Set a minimum size on the two existing top-bar buttons in `_build_interface()` only. Keep their actions, signal connections and the default theme look. Check English and Kiswahili at 720x1280 and a smaller portrait viewport. Task 13.4 still verifies the result.
+    - _Requirements: 8.2 (same minimum as the level screen), `testing.md` and `coding-standards.md` Accessibility_
 
 - [ ] 11. Fix the instruction label (only if task 3 confirms the fault)
   - [ ] 11.1 Add a script-level `instruction_label` variable, assign it in `_build_interface()`, and use it in `_update_language_text()` and `_update_instruction()` instead of the node path
@@ -468,7 +471,7 @@ None approved. No sample has any review yet.
     { "id": 21, "tasks": ["7"] },
     { "id": 22, "tasks": ["10.1"] },
     { "id": 23, "tasks": ["10.2"] },
-    { "id": 24, "tasks": ["10.3", "10.4"] },
+    { "id": 24, "tasks": ["10.3", "10.4", "10.5"] },
     { "id": 25, "tasks": ["11.1", "12.1"] },
     { "id": 26, "tasks": ["11.2", "12.2"] },
     { "id": 27, "tasks": ["13.1", "13.2"] },

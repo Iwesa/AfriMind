@@ -4,6 +4,7 @@ const PuzzleBank = preload("res://scripts/puzzle_bank.gd")
 const RoundBuilder = preload("res://scripts/round_builder.gd")
 const TOTAL_QUESTIONS := 10
 const LEVEL_BUTTON_MIN_HEIGHT := 58
+const TOP_BAR_BUTTON_MIN_HEIGHT := 44
 
 var language := "en"
 var question_index := 0
@@ -160,11 +161,13 @@ func _build_interface() -> void:
 
     home_button = Button.new()
     home_button.text = "HOME"
+    home_button.custom_minimum_size.y = TOP_BAR_BUTTON_MIN_HEIGHT
     home_button.pressed.connect(_show_home_screen)
     top.add_child(home_button)
 
     language_button = Button.new()
     language_button.text = "Kiswahili"
+    language_button.custom_minimum_size.y = TOP_BAR_BUTTON_MIN_HEIGHT
     language_button.pressed.connect(_toggle_language)
     top.add_child(language_button)
 
